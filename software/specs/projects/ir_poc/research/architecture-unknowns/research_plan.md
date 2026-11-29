@@ -12,8 +12,8 @@ Resolve the external unknowns that the `ir_poc` architecture (spec step 4) depen
 ## Subtopics
 
 - [ ] shairport-sync integration — multi-instance in one LXC, event/volume reporting to a supervising Python process, config keys
-- [ ] Proxmox LXC + USB audio — multiple NICs, USB DAC passthrough, X-Fi HD on Linux, Debian 13 packaging
-- [ ] Denon IR codes and encoding — exact AVR-2308CI/888 codes, protocol, timings, Zone 2 codes
+- [x] Proxmox LXC + USB audio — multiple NICs, USB DAC passthrough, X-Fi HD on Linux, Debian 13 packaging
+- [x] Denon IR codes and encoding — exact AVR-2308CI/888 codes, protocol, timings, Zone 2 codes
 - [ ] ESPHome thin raw transmitter — user-defined actions with arrays, raw transmit limits, aioesphomeapi client
 
 ## Focus Details

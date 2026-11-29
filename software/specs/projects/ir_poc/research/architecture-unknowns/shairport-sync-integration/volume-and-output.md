@@ -1,0 +1,64 @@
+# Volume, active state and ALSA output settings
+
+Research date 2026-11-29, shairport-sync 5.6.3 docs and source. DAC hardware (X-Fi HD PCM layout, card IDs) belongs to the Proxmox subtopic; here only the shairport side.
+
+## `ignore_volume_control` (Denon-feeding receivers)
+
+- `general.ignore_volume_control = "yes";`: "set this to "yes" if you want the volume to be at 100% no matter what the source's volume control is set to" ([sample conf](https://github.com/mikebrady/shairport-sync/blob/5.6.3/scripts/shairport-sync.conf)). GetTheBest.md: "This may be appropriate when you want the volume to be controlled by just one control ... you could get Shairport Sync to ignore volume control information but call an executable to control an external volume control."
+- Volume events are still produced. `pvol` carries `"<airplay>,0.00,0.00,0.00"` and the hook gets the AirPlay value (see `event-interfaces.md`).
+- Mute (-144) is **not** applied when ignoring (`player.c`: "only mute if you're not ignoring the volume control"). Audio stays at full level, and `stereo` must map -144 to its floor as the spec says.
+- **Format matching.** When nothing will modify the audio, shairport asks the device for the input's exact rate and bit depth. The conditions are `ignore_volume_control != 0 && volume_max_db_set == 0 && !convolution && !loudness && rate matches && channels >= && not mono` (`audio.c search_for_suitable_configuration`, ~line 960). Otherwise it asks for the deepest format (S32 first). So **don't set `volume_max_db` on the Denon receivers**: it disables the exact-format path. 5.2.2 fixed the fallback here: "if SPS fails to find an exact format match, it will now look for another format *at the same rate* before searching at other rates" ([5.2.2 release](https://github.com/mikebrady/shairport-sync/releases)).
+- Dither is only added when shairport attenuates in software (`audio_alsa.c ~506`: `use_dither` only if no mixer, volume not ignored, and volume ≠ 0).
+
+## How "bit-perfect" the optical feed can be
+
+- **Source format limits it first.** AirPlay 2 from an iPhone/Mac is mostly **AAC 256 kbps at 48 kHz (buffered)**, or ALAC 16/44.1 for realtime streams. ALAC 24/48 lossless arrives only from a HomePod mini or Apple TV playing the music itself ([AIRPLAY2.md](https://github.com/mikebrady/shairport-sync/blob/5.6.3/AIRPLAY2.md) formats list; [Audiogravity guide](https://audiogravity.app/docs/guides/airplay-raspberry-pi-quality), checked 2026-10-22 against 5.6.1 source, citing the maintainer). Decoded AAC is float (F24), so "bit-perfect" here really means "no extra processing after decode".
+- **Sync interpolation.** To track the sender's clock, shairport adds or drops frames (`interpolation = "auto"` picks soxr if built and the CPU is fast, otherwise `vernier`). This "inevitably must degrade the audio fidelity, even if it is very hard to hear" (GetTheBest.md). `alsa.disable_synchronization = "yes"` turns it off, but is meant for DACs that rate-adapt and would under/overflow otherwise. **Keep sync on.** The Denon re-clocks S/PDIF anyway.
+- **Rate switching.** With `output_rate = "auto"` (default), shairport switches the ALSA rate to match each stream (44.1k realtime vs 48k buffered). Each switch makes the AVR re-lock the S/PDIF input (brief mute; amount unmeasured). To avoid it, set one rate: "To avoid output rate switching, specify just one rate in the configuration file" (sample conf). With FFmpeg (always present in AP2 builds) other rates are transcoded. Suggested Denon setting: **`output_rate = 48000;`**. Most AP2 content is 48k, so the 44.1k realtime streams (and the 44.1k of some older senders) get resampled. Leave `"auto"` instead if strict passthrough of 44.1k ALAC matters more than avoiding re-lock.
+- **Format.** Leave `output_format = "auto"` unless the DAC misbehaves. The `odsc` metadata item reports what was actually chosen per session (e.g. `48000/S24_3LE/2`), and `stereo doctor` should log it. S/PDIF carries ≤ 24 bits. Which formats the X-Fi HD's S/PDIF PCM accepts is a Proxmox/hardware question.
+- **Keep the link up between tracks.** `alsa.disable_standby_mode = "auto"` "prevents entry to standby mode while Shairport Sync is in the "active" mode" by sending silence. Without it the S/PDIF stream stops at every `pend`/pause, and the Denon has to re-lock (and may clip the start of the next track) when it restarts. Default is `"never"` "only for backwards compatibility". Recommended: `"auto"` on the optical receivers. It also helps the outdoor DAC avoid pops.
+- **Latency offset.** If the Denon's DSP delay makes it audibly out of sync with other AirPlay speakers in a group, use `general.audio_backend_latency_offset_in_seconds` (e.g. `-0.05`) (sample conf). Measure first; not needed for single-zone use.
+
+## Software volume (outdoor receiver)
+
+Settings (`general` section) and code facts from `player.c player_volume_without_notification()`:
+
+- **No `mixer_control_name`** means software attenuation ("If not specified, no mixer is used and volume in adjusted in software"). The software mixer range is 0 to **-96.3 dB** (`sw_min_db = -9630`). It works on the deepest output format (S32 preferred) with TPDF dither (`player.c ~1906`).
+- `volume_max_db = -10.0;` is the loudest output at AirPlay 0.0, "to prevent possible overloading of the amplifier" (GetTheBest.md). It must lie inside the mixer range (0.0 to -96.2 for software). **This is the hard cap enforced by shairport itself**, a second line of defence independent of `stereo`.
+  - **Pitfall (code reading):** the value is applied as `(int32_t)config.volume_max_db * 100`. The cast binds before the multiply, so **the fractional part is truncated toward 0 dB**: `-10.5` becomes -10.0, i.e. 0.5 dB *louder* than written. Use whole-dB values.
+  - The sample says the value "must have a decimal point in it". In 5.6.3 the parser enables libconfig auto-conversion (`config_set_auto_convert(..., 1)`, `shairport.c ~716`), so `-10` also works. Write `-10.0` anyway.
+- `volume_range_db = 50;` is the dB span from max to min. It is an integer, "Range is 30 to 150 dB", and out of range is a `die()`. GetTheBest: "Typical volume ranges are 60 dB to 85dB". For a fixed-knob outdoor amp, 40-50 dB keeps the bottom of the slider audible. Tune by ear.
+- `volume_control_profile`: `"standard"` (default; changes faster at low volumes), `"flat"` (dB linear in slider position: `((max-min)*(30+vol)/30)+min`), or `"dasl_tapered"` (halving the slider ≈ -10 dB). Out-of-range AirPlay values map to **min_db** ("if all else fails, set this, for safety", `common.c flat_vol2attn`).
+- Mixer vs software. A hardware mixer (`mixer_control_name = "PCM"` etc.) attenuates in the DAC, which keeps full digital resolution, but its range and dB mapping depend on the DAC's ALSA dB table, and its state lives in ALSA. If the requested `volume_range_db` exceeds the hardware range, shairport combines hardware and software attenuation (`volume_control_combined_hardware_priority` picks which goes first). For a POC with an unknown USB DAC and a fixed analog amp, **software is simpler and deterministic**. Software attenuation at S32/S24 with dither is transparent at these ranges (inference).
+- `default_airplay_volume = -24.0;` (default) is the volume used before any client sets one, and offered as `initialVolume`. On a freshly started process this is what a new session starts at until the phone sends its level. Set it lower (e.g. -30.0) on all receivers so a restart can't start loud.
+- `--logOutputLevel` logs "Output Level set to: X dB" per change. Useful to calibrate `volume_max_db`.
+
+Expected `pvol` for the outdoor receiver: `"<airplay>,<applied attenuation dB>,<min dB>,<max dB>"`, e.g. AirPlay -15 with range 50 / max -10 under `flat` gives `-15.00,-35.00,-60.00,-10.00`. That number is illustrative; with `standard` the second field differs.
+
+## `active_state_timeout`
+
+- `sessioncontrol.active_state_timeout = 10.0;` (default 10 s; float; a negative value is rejected with a warning; `0.0` means go inactive immediately). "wait for this number of seconds after play ends before leaving the active state, unless another play session begins." ([Events.md](https://github.com/mikebrady/shairport-sync/blob/5.6.3/ADVANCED%20TOPICS/Events.md))
+- AirPlay 2 **pause counts as "play ends"** for this timer (`rtsp.c` SETRATEANCHORTIME rate=0 → `activity_monitor_signify_activity(0)`). So with `active_state_timeout = 300.0`, `aend` arrives after 5 minutes of pause or stop, and a resume within 5 minutes cancels it.
+- The timer uses `pthread_cond_timedwait` on an absolute **CLOCK_REALTIME** deadline (`get_realtime_in_ns()`, `activity_monitor.c`). A wall-clock step (NTP correction at boot) could shorten or lengthen one pending timeout (inference).
+- `aend` is also sent on graceful shutdown (SIGTERM → `activity_monitor_stop()` → `going_inactive()`). So when `stereo` stops a child it may see `aend`. Whether the pipe thread is still alive to deliver it at that point in shutdown was not verified. Make sure a deliberate restart does not trigger amp standby (e.g. ignore `aend` from a child being stopped on purpose).
+- `sessioncontrol.session_timeout = 60;`: "wait for this number of seconds after a source disappears before terminating the session" (different from the active timer).
+
+**Design choice for ir_poc (recommendation):** keep the standby timer in `stereo`, not in shairport. Set `active_state_timeout` short (e.g. 10-30 s, or keep the default). Treat `aend`, or `paus`/`pend` plus silence, as "silent since T", and run the spec's 5-minute standby-with-repair timer in Python. Reasons:
+- The repair sequence must run *while silent* and be cancellable on resume.
+- `stereo` needs the "silent" signal early to schedule the repair.
+- The standby delay stays one config value in `stereo`.
+
+The alternative (`active_state_timeout = 300.0` and act on `aend`) is simpler but leaves `stereo` blind for 5 minutes. Both work with the pipe.
+
+## ALSA output device naming
+
+- `alsa.output_device = "hw:..."` (or `-- -d <dev>` on the CLI). `shairport-sync -h` lists "hardware output devices", e.g. `"hw:Headphones"` (by card ID). `hw:0,5` means card 0, device 5. When the output is a device and not the whole card, `mixer_device = "hw:0"` points the mixer at the card ([InitialConfiguration.md](https://github.com/mikebrady/shairport-sync/blob/5.6.3/ADVANCED%20TOPICS/InitialConfiguration.md)).
+- **Use card IDs, not indices**, for USB: "do not rely on `hw:0` / `hw:1`: USB devices enumerate in whatever order the kernel probes them ... reference it as `hw:CARD=<name>`" ([SplittingASurroundCard.md](https://github.com/mikebrady/shairport-sync/blob/5.6.3/ADVANCED%20TOPICS/SplittingASurroundCard.md)). Form: `output_device = "hw:CARD=<id>,DEV=<n>";`. The `<id>` is from `/proc/asound/cards`, or set it with udev / `snd-usb-audio` options (Proxmox subtopic).
+- **`plughw` is not needed in v5**: "If you are using ALSA plugins, e.g. `plughw:1` to transcode from 44.1k to 48k, consider outputing directly to the underlying hardware device -- `hw:1` in this example -- allowing Shairport Sync to transcode if needed" ([CONFIGURATIONFILECHANGES5.md](https://github.com/mikebrady/shairport-sync/blob/5.6.3/CONFIGURATIONFILECHANGES5.md)). `hw:` gives shairport exclusive, unconverted access, which is what "bit-perfect" needs. `plughw:` would let ALSA silently convert.
+- **Exclusive access:** "Shairport Sync expects exclusive access to the audio device" (AIRPLAY2.md). A busy device logs "The output device ... is busy and can't be used by Shairport Sync at present" and retries. A missing or unopenable device is a `die()` in some paths (`audio_alsa.c ~707-710`). Device errors it can't fix call `run_this_if_an_unfixable_error_is_detected`, or else `die("an unrecoverable error, "output_device_error_%d"...")`. So the supervisor must expect child exits on DAC unplug and restart with backoff.
+- **Two zones from one card:** if one X-Fi HD PCM feeds both optical and line out (Proxmox subtopic to confirm), Option 1 (one "Stereo" target → main + Zone 2) needs only one instance on that PCM. Option 2 (two independent targets) needs two DACs, or `dshare` on separate channels if the card exposes more than 2. Plain stereo S/PDIF and line out mirrored on the same 2 channels can't carry two independent streams.
+- Other ALSA knobs: `use_precision_timing = "auto"` (uses precise timing on real hw). `period_size` / `buffer_size` are advanced. `audio_backend_buffer_desired_length_in_seconds = 0.2` (default; "Too long and the response time to volume changes becomes annoying", which only matters for the software-volume receiver).
+
+## Optional DSP hooks that would break "unaltered"
+
+`loudness_enabled`, `convolution_enabled`, `playback_mode = "mono"` and `volume_max_db` all disable the exact-format path. Leave them off on the Denon receivers.
