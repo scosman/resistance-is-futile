@@ -3,6 +3,8 @@
 Hardware: Philips eHome MCE transceiver OVU4003/00 (USB `0471:0815`, kernel driver `mceusb`),
 plugged into the Proxmox host. No `lircd`: irtx writes to the LIRC device directly.
 
+For a new stereo container, `proxmox/create-container.sh --lirc` (in `stereo_v2/software`) runs steps 1 and 2.
+
 ## 1. Host (once)
 
 ```sh
@@ -33,8 +35,8 @@ transceiver, restart the container. Re-run the script if a kernel update changes
 ## 3. Container
 
 ```sh
-./deploy/container/setup.sh     # installs v4l-utils (ir-ctl) for manual debugging
-uv run irtx doctor
+./deploy/container/setup.sh     # installs v4l-utils (ir-ctl); stereo's install.sh already does
+uv run irtx doctor              # or `irtx doctor` where stereo's install.sh ran
 ```
 
 Manual checks with `ir-ctl` (independent of irtx):

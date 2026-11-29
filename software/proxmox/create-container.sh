@@ -9,21 +9,31 @@
 # --extra-nics N adds eth1..ethN on the next N addresses (.61, .62, ...) for network layout B,
 # plus the ARP/rp_filter sysctls that several NICs on one subnet need.
 #
+# --lirc also sets up the MCE USB IR transceiver (ir.transport = "lirc"): mceusb at boot
+# and the /dev/lirc-mce udev symlink on the host, passed through into the container. It
+# runs the scripts in ../irtx/deploy/, so copy that directory to the host next to this one
+# (see the README). For an existing container, run ../irtx/deploy/host/install-host.sh,
+# then ../irtx/deploy/lxc/lirc-passthrough.sh CTID and pct reboot CTID.
+#
 # Options: --bridge (vmbr0) --storage (local-lvm) --disk-gb (8) --memory-mb (1024) --cores (2)
 #          --hostname (stereo) --template <volid> (default: newest local debian-13-standard)
 #          --ssh-key <public key file> (root login over SSH; otherwise use `pct enter`)
 set -euo pipefail
 
-ctid="" ip="" gw="" extra_nics=0
+ctid="" ip="" gw="" extra_nics=0 lirc=0
+irtx_deploy="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../irtx/deploy"
 bridge=vmbr0 storage=local-lvm disk_gb=8 memory_mb=1024 cores=2 hostname=stereo
 template="" ssh_key=""
 
 die() { printf 'create-container.sh: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while (($#)); do
   opt=$1
-  case "$opt" in -h | --help) usage; exit 0 ;; esac
+  case "$opt" in
+    -h | --help) usage; exit 0 ;;
+    --lirc) lirc=1; shift; continue ;;
+  esac
   (($# >= 2)) || die "$opt needs a value"
   val=$2
   shift 2
@@ -54,6 +64,13 @@ command -v pct >/dev/null || die "run this on the Proxmox host (pct not found)"
 [[ $EUID -eq 0 ]] || die "run as root"
 if pct status "$ctid" >/dev/null 2>&1; then
   die "container $ctid already exists"
+fi
+
+if ((lirc)); then
+  [[ -x "$irtx_deploy/host/install-host.sh" ]] || die "--lirc needs $irtx_deploy (see --help)"
+  "$irtx_deploy/host/install-host.sh"
+  [[ -c "$(readlink -f /dev/lirc-mce)" ]] ||
+    die "--lirc: no /dev/lirc-mce; plug in the transceiver (lsusb -d 0471:0815), re-run"
 fi
 
 if [[ -z "$template" ]]; then
@@ -92,6 +109,10 @@ lxc.idmap: g 0 100000 29
 lxc.idmap: g 29 29 1
 lxc.idmap: g 30 100030 65506
 EOF
+
+if ((lirc)); then
+  "$irtx_deploy/lxc/lirc-passthrough.sh" "$ctid"
+fi
 
 pct start "$ctid"
 

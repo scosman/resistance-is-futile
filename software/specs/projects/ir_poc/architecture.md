@@ -4,11 +4,11 @@ status: complete
 
 # Architecture: IR proof of concept
 
-One Python service, `stereo`, in one Proxmox LXC. It supervises shairport-sync instances, reads their events, decides what the Denon and the outdoor plug should be doing, and drives the Denon over IR through a thin ESPHome transmitter. Home Assistant sees it through MQTT discovery entities.
+One Python service, `stereo`, in one Proxmox LXC. It supervises shairport-sync instances, reads their events, decides what the Denon and the outdoor plug should be doing, and drives the Denon over IR through a swappable transmitter: an MCE USB IR transceiver on the Proxmox host (LIRC, through the `irtx` package) or a thin ESPHome transmitter on an ESP32. Home Assistant sees it through MQTT discovery entities.
 
 Inputs: `project_overview.md`, `functional_spec.md`, research in [`research/architecture-unknowns/summary.md`](research/architecture-unknowns/summary.md). Component detail:
 
-- [`components/ir.md`](components/ir.md): Denon codec, code table, transports, fake amp, ESPHome firmware action.
+- [`components/ir.md`](components/ir.md): Denon codec, code table, transports (ESPHome, LIRC, fake), fake amp, ESPHome firmware action.
 - [`components/controller.md`](components/controller.md): state model, reconciler, volume curve, anchor/repair, standby, record player, nightly reset, safety.
 - [`components/receivers.md`](components/receivers.md): shairport-sync config generation, process supervision, metadata pipe parsing, NQPTP/Avahi.
 
@@ -25,14 +25,16 @@ Inputs: `project_overview.md`, `functional_spec.md`, research in [`research/arch
                                                    AmpReconciler           OutdoorController ──HA REST──▶ smart plug
                                                          │ AmpDriver ops
                                                          ▼
-                                                   IrAmpDriver ──timings──▶ IrTransport ──ESPHome API──▶ ESP32 ──IR──▶ AVR-888
+                                                   IrAmpDriver ──timings──▶ IrTransport ─┬─LIRC write──▶ MCE USB transceiver ──IR──▶ AVR-888
+                                                                                         └─ESPHome API──▶ ESP32 ──────────────IR──▶
 ```
 
 Key choices:
 
-- **One asyncio process.** Everything is I/O bound. One event loop, a `TaskGroup` per subsystem, no threads. The Controller is the only writer of policy state, so there are no locks.
+- **One asyncio process.** Everything is I/O bound. One event loop, a `TaskGroup` per subsystem, no threads (except one worker inside `LircTransport`, because a LIRC write blocks until it has been transmitted). The Controller is the only writer of policy state, so there are no locks.
 - **Desired-state reconciliation, not command queues.** The Controller computes what each zone *should* be (on/off, input, level). The AmpReconciler drives the tracked amp state toward it in short IR chunks and re-reads the desired state between chunks. "Latest wins" and cancellation fall out of this: a newer target replaces the old one and the next chunk heads for it.
 - **The amp driver is the seam for RS-232.** `AmpDriver` exposes zone power, input, volume steps and anchors, plus its believed state. `IrAmpDriver` implements it now. An RS-232 driver later implements the same protocol (with exact set and real state queries) and nothing above it changes.
+- **The IR transport is the seam for the transmitter.** `IrTransport` takes raw timings and a carrier. `LircTransport` (MCE USB transceiver, via `irtx`) and `EsphomeTransport` (ESP32) implement it with the same error contract, and `ir.transport` in config picks one; swapping is a one-line config change plus a restart. Codec, driver, reconciler and everything above are unchanged.
 - **Every hardware dependency has a fake.** `FakeIrTransport` decodes timings back to Denon codes and feeds `FakeDenonAmp`, a model of the amp. Receivers, HA and the clock are injectable. The whole service runs and is tested in the cloud VM with no hardware.
 - **Config is data, not code.** Option 1 / Option 2, network layout, audio path, anchors and timings are all TOML. Final choices are made in the Final decisions phase by editing config, not code.
 
@@ -59,6 +61,7 @@ src/stereo/
     codec.py                Denon 15-bit + Denon-K encoders and decoders
     codes.py                named command table (Command enum → code)
     transport.py            IrTransport protocol, EsphomeTransport
+    lirc.py                 LircTransport (adapter over irtx's LIRC backend)
     fake.py                 FakeIrTransport, FakeDenonAmp
   amp/
     model.py                Zone, Level (half-dB int), AmpState, ZoneState
@@ -81,6 +84,8 @@ src/stereo/
     rest.py                 HaRest (switch turn_on/off) + fake
   doctor.py                 environment checks
 tests/                      see Testing
+irtx/                       standalone uv package: LIRC transmitter, its CLI (`irtx doctor`, ...),
+                            host/LXC deploy scripts (irtx/deploy/); own spec and checks
 install.sh                  in-container installer (idempotent)
 proxmox/create-container.sh host-side container creation
 systemd/stereo.service      unit installed by install.sh
@@ -98,6 +103,7 @@ Runtime paths (never in git): `/var/lib/stereo/state.json` (systemd `StateDirect
 
 | Package | Use | Why this one |
 |---|---|---|
+| `irtx` (path dependency, `irtx/`) | LIRC transmitter (MCE USB) | Built for this ([ir_lirc_transmitter](../ir_lirc_transmitter/architecture.md)); writes `/dev/lirc-mce` directly, no `lircd` |
 | `aioesphomeapi` (pin ≥46.32) | ESP32 native API | Official client; awaitable `execute_service` with `api.respond` ([research](research/architecture-unknowns/esphome-raw-transmitter/summary.md)) |
 | `aiomqtt` | HA MQTT discovery + commands | Thin asyncio wrapper over paho; maintained |
 | `httpx` | HA REST for the outdoor plug | Async, simple, timeouts |
@@ -189,12 +195,19 @@ range_presses = 100
 airplay_input = "cd"
 
 [ir]
-transport = "esphome"          # "esphome" | "fake"
-host = "192.168.1.229"
-expected_name = "stereo-ir"
+transport = "lirc"             # "lirc" (MCE USB transceiver) | "esphome" (ESP32) | "fake"
+host = "192.168.1.229"         # esphome only
+expected_name = "stereo-ir"    # esphome only
 press_gap_ms = 300             # idle time after each press; IR timing test sets the real value
 chunk_presses = 4              # presses per transmit call; bounds cancel latency
-timeout_s = 5.0
+timeout_s = 5.0                # margin on top of each chunk's air time
+
+[ir.lirc]                      # lirc only; defaults shown
+# device = "/dev/lirc-mce"     # default: /dev/lirc-mce (udev symlink), else first /dev/lircN that can send
+emitters = "both"              # "1" | "2" | "both"
+max_timings = 1023             # per write (odd); kernel limit
+max_send_duration_us = 500000  # air time per write; kernel limit; 0 = no limit
+max_space_us = 0               # longer spaces are timed in software; 0 = no limit
 
 [record_player]
 input = "phono"
@@ -248,7 +261,7 @@ volume_range_db = 50
 
 Option 2 differs only in targets: `front_room` (`zones = ["main"]`, `output = "hw:CARD=HD,DEV=1"`, main `airplay_input = "dvd"`), `kitchen` (`zones = ["zone2"]`, `output = "hw:CARD=HD,DEV=0"`), and `outdoor`. In layout B each target also gets `address` and `interface`, and all ports may be 7000.
 
-Validation rules (startup fails with a clear message): every zone is driven by at most one target; `cap_db > min_db`; preset/floor values are multiples of the zone step; no preset above -20 dB; `zone2_offset_db` only when a target drives both zones; `output` uses `CARD=` (never a bare index); ports/addresses unique per layout; `kind = "outdoor"` has `plug_entity` and no `zones`.
+Validation rules (startup fails with a clear message): every zone is driven by at most one target; `cap_db > min_db`; preset/floor values are multiples of the zone step; no preset above -20 dB; `zone2_offset_db` only when a target drives both zones; `output` uses `CARD=` (never a bare index); ports/addresses unique per layout; `kind = "outdoor"` has `plug_entity` and no `zones`; `ir.lirc.max_timings` odd and at most 1023, limits non-negative, `emitters` one of 1, 2, both.
 
 **Option 1 audio path.** Default (A): the "Stereo" target writes to the X-Fi analog out, and both zones select the analog input. The later-phase alternative (B) sets the target's `output` to an ALSA `multi` PCM (`stereo_both`) that writes the same stream to optical (DEV=1) and analog (DEV=0); main then uses `airplay_input = "dvd"`. For B, `stereo` renders an `asound.conf` fragment into `/run/stereo/` and points `ALSA_CONFIG_PATH` at it for that child. B is built in its own phase and only enabled by config.
 
@@ -310,9 +323,9 @@ Details, including the anchor rules, in [controller.md](components/controller.md
 
 ## Technical challenges and decisions
 
-1. **No feedback over IR.** State is believed, not read. Every IR send updates the believed state only after the transmitter confirms the frame went out (`execute_service` with `api.respond`). A timeout or error mid-sequence widens that zone's believed level range; the next silent adjustment anchors first, while playing it steps from the top of the range (never above the target) and leaves the anchor to the standby repair. Only a fully unknown range (state lost) is anchored while playing, with the normal anchor rule (the -40 dB preset, never above it or a lower cap), so the session doesn't stay near-silent. The standby repair and the 04:00 reset bound drift to one day.
+1. **No feedback over IR.** State is believed, not read. Every IR send updates the believed state only after the transmitter confirms the frame went out (`execute_service` with `api.respond`; the blocking LIRC write returning). A timeout or error mid-sequence widens that zone's believed level range; the next silent adjustment anchors first, while playing it steps from the top of the range (never above the target) and leaves the anchor to the standby repair. Only a fully unknown range (state lost) is anchored while playing, with the normal anchor rule (the -40 dB preset, never above it or a lower cap), so the session doesn't stay near-silent. The standby repair and the 04:00 reset bound drift to one day.
 2. **Never too loud.** Enforced in three places: the curve clamps to `[min_db, cap_db]`; the reconciler refuses to step a zone above `cap_db` (assertion plus test); anchors may only move up to a "safe" level, -40 dB or the cap if that is lower. Malformed or missing volume is "no change". See [controller.md](components/controller.md#safety).
-3. **Held-key acceleration.** Each press is N, I, N frames followed by `press_gap_ms` of idle, all inside the timings sent to the ESP32, so Wi-Fi jitter can only lengthen gaps, never shorten them. The ESP32 serializes transmits, so two calls can't overlap ([ir.md](components/ir.md#press-and-chunk-format)).
+3. **Held-key acceleration.** Each press is N, I, N frames followed by `press_gap_ms` of idle, all inside the timings sent to the transmitter, so Wi-Fi jitter can only lengthen gaps, never shorten them. The ESP32 serializes transmits, so two calls can't overlap. LIRC writes are limited to 500 ms, so `LircTransport` splits a chunk at its press gaps and sleeps them out between writes; a software-timed gap can only come out longer. One worker thread runs every write in order, so a cancelled send still finishes before the next one starts ([ir.md](components/ir.md#press-and-chunk-format)).
 4. **Cancel latency vs efficiency.** A transmit can't be stopped once it starts. Chunks of 4 presses (about 2 s at a 300 ms gap) bound how long a stale target keeps moving. Tunable.
 5. **shairport event quirks.** Volume can arrive before `active_start`; the first volume after a process restart is `default_airplay_volume`; AP2 pause starts shairport's own timeout. Handled by: desired state accepting volume any time, writing `default_airplay_volume` from saved state, and `stereo` owning standby with `active_state_timeout = 20` ([receivers.md](components/receivers.md)).
 6. **Two zones, one IR transmitter.** One reconciler task owns the transmitter. It alternates chunks between zones that need work, so a long Zone 2 repair can't starve a main-zone volume change for more than one chunk.
@@ -323,6 +336,7 @@ Details, including the anchor rules, in [controller.md](components/controller.md
 | Failure | Behaviour |
 |---|---|
 | Config invalid | Fatal at startup, message names the key. `stereo doctor` prints the same. |
+| LIRC device missing, unplugged or failing | Not connected while irtx's health checks fail (device, permissions, open, send mode, emitters); checked again every 5 s. A failure before the first write is `IrNotConnected`, after it `IrSendUnknown`. Same reconciler pause and HA sensor as below. |
 | ESP32 unreachable | `ReconnectLogic` retries (backoff to 60 s). Reconciler pauses; desired state keeps updating; work resumes on reconnect. HA `stereo/ir_connected` sensor shows it. |
 | IR transmit timeout/error | Retry once if the error says nothing was sent (not connected); otherwise mark the zone's level unknown, log a warning, continue. |
 | shairport-sync exits | Supervisor emits `process_exited` (Controller treats the target as inactive, starting standby), restarts with backoff 1 s → 30 s. Deliberate stops emit nothing. |
@@ -336,11 +350,11 @@ Logging: stdlib `logging`. Under systemd, plain `level component message key=val
 
 ## Install and operations
 
-- **`proxmox/create-container.sh`** (run on the host): args `--ctid --ip --gw [--extra-nics N]`. Creates a Debian 13 unprivileged LXC with `nesting=1`, `onboot=1`, net0 (+ N extra NICs on the same bridge for layout B), appends the `/dev/snd` bind mount, `c 116:* rwm` and the gid-29 idmap to the container config, and adds `root:29:1` to `/etc/subgid`. Recipe from [Proxmox research](research/architecture-unknowns/proxmox-lxc-usb-audio/summary.md). For layout B it also writes the ARP sysctls into the container (`/etc/sysctl.d/90-stereo.conf`).
-- **`install.sh`** (in the container, idempotent, re-runnable): apt build deps; build NQPTP 1.2.9 then shairport-sync 5.6.3 from pinned tags into `/usr/local` (skipped when `shairport-sync -V` already reports the pinned version); configure flags from [research](research/architecture-unknowns/shairport-sync-integration/summary.md) (`--with-airplay-2 --with-ssl=openssl --with-alsa --with-soxr --with-avahi --with-metadata --with-pipe --with-dummy`); install uv; `uv sync`; create the `stereo` user (groups `audio`); Avahi config (`allow-interfaces`, `use-ipv6=no`); disable systemd-resolved mDNS; disable IPv6 on the container NICs; install NQPTP unit + `nqptp-override.conf`, and `stereo.service`; copy `.env.example` to `.env` if absent. Flag `--no-systemd` for testing in a plain Docker container.
+- **`proxmox/create-container.sh`** (run on the host): args `--ctid --ip --gw [--extra-nics N]`. Creates a Debian 13 unprivileged LXC with `nesting=1`, `onboot=1`, net0 (+ N extra NICs on the same bridge for layout B), appends the `/dev/snd` bind mount, `c 116:* rwm` and the gid-29 idmap to the container config, and adds `root:29:1` to `/etc/subgid`. Recipe from [Proxmox research](research/architecture-unknowns/proxmox-lxc-usb-audio/summary.md). For layout B it also writes the ARP sysctls into the container (`/etc/sysctl.d/90-stereo.conf`). `--lirc` runs `irtx/deploy/host/install-host.sh` (mceusb at boot, udev symlink `/dev/lirc-mce`, mode 0666) and `irtx/deploy/lxc/lirc-passthrough.sh` (cgroup allow for the lirc major + bind mount of `/dev/lirc-mce`) before the first start.
+- **`install.sh`** (in the container, idempotent, re-runnable): apt build deps; build NQPTP 1.2.9 then shairport-sync 5.6.3 from pinned tags into `/usr/local` (skipped when `shairport-sync -V` already reports the pinned version); configure flags from [research](research/architecture-unknowns/shairport-sync-integration/summary.md) (`--with-airplay-2 --with-ssl=openssl --with-alsa --with-soxr --with-avahi --with-metadata --with-pipe --with-dummy`); install uv; `uv sync`; create the `stereo` user (groups `audio`); Avahi config (`allow-interfaces`, `use-ipv6=no`); disable systemd-resolved mDNS; disable IPv6 on the container NICs; install NQPTP unit + `nqptp-override.conf`, and `stereo.service`; copy `.env.example` to `.env` if absent; `v4l-utils` (`ir-ctl`) for checking the transceiver by hand, and `/usr/local/bin/irtx`. Flag `--no-systemd` for testing in a plain Docker container.
 - **`stereo.service`**: `User=stereo`, `WorkingDirectory=<repo>/stereo_v2/software`, `ExecStart=uv run stereo run`, `After=network-online.target nqptp.service avahi-daemon.service`, `Requires=nqptp.service`, `StateDirectory=stereo`, `RuntimeDirectory=stereo`, `Restart=always`.
 - **Updates**: `git pull && sudo systemctl restart stereo` (`stereo update` wraps it and re-runs `install.sh` when the pinned versions changed).
-- **`stereo doctor`**: config valid; `.env` keys present; `shairport-sync -V` / `nqptp -V` versions and `smi11`; nqptp and avahi active; each `output` card opens (`aplay -L`); ESP32 connects and lists `send_raw`; MQTT login; HA REST token works and `plug_entity` exists; with the service running, `avahi-browse -rt _airplay._tcp` shows each target on its own hostname/port; prints the effective config. Exit code non-zero if anything fails.
+- **`stereo doctor`**: config valid; `.env` keys present; `shairport-sync -V` / `nqptp -V` versions and `smi11`; nqptp and avahi active; each `output` card opens (`aplay -L`); the configured IR transmitter: ESP32 connects and lists `send_raw` (`esphome`), or irtx's LIRC health checks, one line each, driver as a warning only (`lirc`), skipped for `fake`; MQTT login; HA REST token works and `plug_entity` exists; with the service running, `avahi-browse -rt _airplay._tcp` shows each target on its own hostname/port; prints the effective config. Exit code non-zero if anything fails.
 
 ## Testing strategy
 
@@ -353,6 +367,7 @@ All tests run in the cloud VM with no hardware. `uv run pytest` and `uv run ruff
 | Config | Both option files load; each validation rule rejects a bad example | pytest |
 | shairport conf | Rendered config per target matches golden files for layouts A and B | pytest, golden files |
 | Metadata parser | Real byte streams (from the 5.6.3 format) split across arbitrary read boundaries; unknown codes ignored; malformed base64 and bad `pvol` → no event | pytest + hypothesis for chunking |
+| LIRC transport | `plan_writes` (presses kept whole, writes within limits, property test that writes replay the timings); `LircTransport` against a fake kernel: writes and gaps, missing device → `IrNotConnected` then reconnect, failure before/after the first write, timeout, cancelled send finishes before the next | pytest, hypothesis |
 | IR driver + reconciler | Against `FakeIrTransport` → `FakeDenonAmp`: stepping, chunking, latest-wins, cancel mid-sequence, two zones interleaved, transmit error → unknown → anchor, settle handling, press gaps never below `press_gap_ms` | pytest-asyncio |
 | Controller scenarios | Injected events and a fake clock: fast and slow start, volume bursts, pause → standby → repair → off, resume cancels, record player on/off/auto-off, AirPlay preempts record, nightly reset skip/run, fix button, restart with saved state, Option 1 offset | pytest-asyncio; after each scenario the fake amp equals the tracked state |
 | Safety properties | Random event sequences (hypothesis stateful testing) never drive `FakeDenonAmp` above any zone's cap and never jump above max(current, min(-40 dB, cap)) during an anchor | hypothesis |

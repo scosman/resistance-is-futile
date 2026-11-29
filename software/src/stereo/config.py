@@ -10,6 +10,8 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
+from irtx.backends.lirc import KERNEL_MAX_SEND_DURATION_US, KERNEL_MAX_TIMINGS, LircSettings
+from irtx.model import Emitters
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -133,13 +135,50 @@ def _input_problem(zone: ZoneId, name: str) -> str:
     return f"{zone} has no input {name!r} (one of: {', '.join(sorted(INPUTS[zone]))})"
 
 
+class LircConfig(_Model):
+    """`[ir.lirc]`: the MCE USB transceiver, for `ir.transport = "lirc"`."""
+
+    device: NonEmptyStr | None = None
+    """None: /dev/lirc-mce (the udev symlink), else the first /dev/lircN that can send."""
+    emitters: Literal["1", "2", "both"] = "both"
+    """Emitter jack(s) to drive."""
+    max_timings: Annotated[int, Field(ge=1, le=KERNEL_MAX_TIMINGS)] = KERNEL_MAX_TIMINGS
+    """Timings per write (odd)."""
+    max_send_duration_us: Annotated[int, Field(ge=0)] = KERNEL_MAX_SEND_DURATION_US
+    """Air time per write; 0 = no limit."""
+    max_space_us: Annotated[int, Field(ge=0)] = 0
+    """Longer spaces are timed in software between writes; 0 = no limit."""
+
+    @field_validator("emitters", mode="before")
+    @classmethod
+    def _emitter_number(cls, value: Any) -> Any:
+        return str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+
+    @field_validator("max_timings")
+    @classmethod
+    def _odd(cls, value: int) -> int:
+        if value % 2 == 0:
+            raise ValueError("must be odd (a LIRC write starts and ends with a pulse)")
+        return value
+
+    def settings(self) -> LircSettings:
+        return LircSettings(
+            device=self.device,
+            emitters=Emitters.parse(self.emitters),
+            max_timings=self.max_timings,
+            max_send_duration_us=self.max_send_duration_us or None,
+            max_space_us=self.max_space_us or None,
+        )
+
+
 class IrConfig(_Model):
-    transport: Literal["esphome", "fake"]
+    transport: Literal["esphome", "lirc", "fake"]
     host: NonEmptyStr
     expected_name: NonEmptyStr
     press_gap_ms: Annotated[int, Field(gt=0)]
     chunk_presses: Annotated[int, Field(ge=1)]
     timeout_s: Annotated[float, Field(gt=0)]
+    lirc: LircConfig = LircConfig()
 
 
 class RecordPlayerConfig(_Model):

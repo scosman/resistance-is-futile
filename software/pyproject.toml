@@ -7,6 +7,7 @@ dependencies = [
     "aioesphomeapi>=46.32",
     "aiomqtt>=2.5.1",
     "httpx>=0.29.0",
+    "irtx",
     "pydantic>=2.12",
     "typer>=0.29.3",
 ]
@@ -39,6 +40,10 @@ include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.uv.sources]
+# The LIRC (MCE USB) transmitter package, kept standalone with its own checks.
+irtx = { path = "irtx", editable = true }
 
 [tool.uv]
 # The service runs in a Linux container. aioesphomeapi needs a cryptography release that has no

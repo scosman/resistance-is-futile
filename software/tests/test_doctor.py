@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
+from irtx.model import CheckStatus, Health, HealthCheck
 
 from stereo import doctor
 from stereo.config import Config, validate_config
@@ -45,11 +46,21 @@ def ok_check(problem: str | None = None) -> Any:
 
 @pytest.fixture
 def cfg(option1_data: dict[str, Any]) -> Config:
+    option1_data["ir"]["transport"] = "esphome"
     return validate_config(option1_data, "option1")
 
 
+def no_lirc() -> Health:
+    raise AssertionError("LIRC checked with another transport")
+
+
 async def checks(cfg: Config, runner: Runner, env: dict[str, str] = GOOD_ENV, **kw: Any) -> dict:
-    network = {"check_ir": ok_check(), "check_mqtt": ok_check(), "check_ha": ok_check()} | kw
+    network = {
+        "check_ir": ok_check(),
+        "lirc_health": no_lirc,
+        "check_mqtt": ok_check(),
+        "check_ha": ok_check(),
+    } | kw
     results = await run_checks(cfg, env, runner=runner, **network)
     return {r.name: r for r in results}
 
@@ -98,6 +109,42 @@ async def test_service_checks_skipped_when_stereo_is_not_running(cfg: Config) ->
         "AirPlay advertising", "skip", "stereo.service is not running"
     )
     assert doctor.report(list(results.values()))[1]
+
+
+def with_transport(cfg: Config, transport: str) -> Config:
+    return cfg.model_copy(update={"ir": cfg.ir.model_copy(update={"transport": transport})})
+
+
+async def test_lirc_transport_reports_irtx_health(cfg: Config) -> None:
+    health = Health(
+        (
+            HealthCheck("device", CheckStatus.OK, "/dev/lirc-mce -> /dev/lirc0"),
+            HealthCheck("driver", CheckStatus.WARN, "mceusb module not loaded"),
+            HealthCheck("permissions", CheckStatus.FAIL, "no read/write access to /dev/lirc0"),
+        )
+    )
+
+    async def esp32_unused() -> str | None:
+        raise AssertionError("ESP32 checked with the lirc transport")
+
+    results = await checks(
+        with_transport(cfg, "lirc"), Runner(), check_ir=esp32_unused, lirc_health=lambda: health
+    )
+    assert "ESP32 (send_raw)" not in results
+    assert [(r.status, r.detail) for name, r in results.items() if name.startswith("LIRC")] == [
+        ("ok", "/dev/lirc-mce -> /dev/lirc0"),
+        ("warn", "mceusb module not loaded"),
+        ("fail", "no read/write access to /dev/lirc0"),
+    ]
+    lines, ok = doctor.report(list(results.values()))
+    assert not ok and "warn  LIRC driver: mceusb module not loaded" in lines
+
+
+async def test_fake_transport_checks_no_transmitter(cfg: Config) -> None:
+    results = await checks(with_transport(cfg, "fake"), Runner(), check_ir=ok_check("unused"))
+    assert results["IR transmitter"] == CheckResult(
+        "IR transmitter", "skip", 'ir.transport is "fake"'
+    )
 
 
 def test_audio_path_b_needs_both_x_fi_outputs(option1_data: dict[str, Any]) -> None:

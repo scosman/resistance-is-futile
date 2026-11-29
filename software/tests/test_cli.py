@@ -116,7 +116,7 @@ def test_force_runs_while_the_service_runs_and_reminds_to_fix(service: dict[str,
 
 def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run_checks(cfg: object, env: object, **checks: object) -> list[CheckResult]:
-        assert set(checks) == {"check_ir", "check_mqtt", "check_ha"}
+        assert set(checks) == {"check_ir", "lirc_health", "check_mqtt", "check_ha"}
         return [CheckResult(".env", "ok"), CheckResult("nqptp", "fail", "not installed")]
 
     monkeypatch.setattr(cli, "run_checks", run_checks)
@@ -130,22 +130,26 @@ def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> Non
 
 @pytest.fixture
 def esphome_is_fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeDenonAmp:
-    """`--transport esphome` reaches a fake amp; the saved state lives in tmp_path."""
+    """`--transport esphome` and `lirc` reach a fake amp; the saved state lives in tmp_path."""
     amp = FakeDenonAmp(FakeAmpConfig())
 
     @asynccontextmanager
-    async def esphome(cfg: object, secrets: object) -> AsyncIterator[FakeIrTransport]:
+    async def real(cfg: object, *secrets: object) -> AsyncIterator[FakeIrTransport]:
         transport = FakeIrTransport(amp, RealClock())
         await transport.start()
         yield transport
 
-    monkeypatch.setattr(cli, "_esphome", esphome)
+    monkeypatch.setattr(cli, "_esphome", real)
+    monkeypatch.setattr(cli, "_lirc", real)
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     return amp
 
 
-def test_real_sends_mark_the_zones_unknown(esphome_is_fake: FakeDenonAmp, tmp_path: Path) -> None:
-    args = ["ir", "send", "ZONE2_ON", "--transport", "esphome", "--config", OPTION1]
+@pytest.mark.parametrize("transport", ["esphome", "lirc"])
+def test_real_sends_mark_the_zones_unknown(
+    esphome_is_fake: FakeDenonAmp, tmp_path: Path, transport: str
+) -> None:
+    args = ["ir", "send", "ZONE2_ON", "--transport", transport, "--config", OPTION1]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0, result.output
     assert f"zone2 marked unknown in {tmp_path / 'state.json'}" in result.output
@@ -158,4 +162,17 @@ def test_nothing_sent_nothing_marked(esphome_is_fake: FakeDenonAmp, tmp_path: Pa
     result = runner.invoke(cli.app, [*args, "--config", OPTION1])
     assert result.exit_code == 1 and "could pass the zone2 cap" in result.output
     assert "marked unknown" not in result.output
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_lirc_without_a_device_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    config = tmp_path / "lirc.toml"
+    missing = tmp_path / "lirc-mce"
+    config.write_text(f'include = "{OPTION1}"\n[ir.lirc]\ndevice = "{missing}"\n')
+    result = runner.invoke(
+        cli.app, ["ir", "send", "MAIN_ON", "--transport", "lirc", "--config", str(config)]
+    )
+    assert result.exit_code == 1
+    assert f"LIRC transmitter not ready: device: {missing} does not exist" in result.output
     assert not (tmp_path / "state.json").exists()

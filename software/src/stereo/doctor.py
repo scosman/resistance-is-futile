@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from irtx.model import CheckStatus, Health
+
 from stereo.config import AUDIO_PATH_B_OUTPUT, Config
 from stereo.receivers.shairport_conf import AUDIO_PATH_B_SLAVES
 
@@ -17,11 +19,13 @@ SMI = "smi11"
 """NQPTP shared-memory interface; a mismatch makes shairport-sync exit at startup."""
 REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD", "HA_TOKEN")
 
-type Status = Literal["ok", "fail", "skip"]
+type Status = Literal["ok", "warn", "fail", "skip"]
 type Runner = Callable[[Sequence[str]], Awaitable[tuple[int, str]]]
 """Runs a command; (exit code, stdout + stderr). 127 if the program is missing."""
 type Check = Callable[[], Awaitable[str | None]]
 """A network check: None if fine, else the problem."""
+type LircHealth = Callable[[], Health]
+"""irtx's LIRC device checks (blocking: run in a thread)."""
 
 
 @dataclass(frozen=True)
@@ -58,9 +62,12 @@ async def run_checks(
     *,
     runner: Runner = run_command,
     check_ir: Check,
+    lirc_health: LircHealth,
     check_mqtt: Check,
     check_ha: Check,
 ) -> list[CheckResult]:
+    """`check_ir` is the ESP32 connection, used with `ir.transport = "esphome"`; `lirc_health`
+    with `"lirc"`."""
     results = [
         check_env(env),
         await check_version(
@@ -72,7 +79,7 @@ async def run_checks(
         await check_version(runner, "nqptp", ["nqptp", "-V"], (NQPTP_VERSION, SMI)),
         await check_units(runner, ["nqptp", "avahi-daemon"]),
         await check_outputs(runner, cfg),
-        await _network("ESP32 (send_raw)", check_ir),
+        *await check_ir_transport(cfg, check_ir, lirc_health),
         await _network("MQTT login", check_mqtt),
         await _network("Home Assistant REST", check_ha),
     ]
@@ -181,6 +188,29 @@ async def check_nqptp_order(runner: Runner) -> CheckResult:
     return CheckResult("NQPTP start order", "ok")
 
 
+async def check_ir_transport(
+    cfg: Config, esphome: Check, lirc_health: LircHealth
+) -> list[CheckResult]:
+    match cfg.ir.transport:
+        case "esphome":
+            return [await _network("ESP32 (send_raw)", esphome)]
+        case "lirc":
+            return lirc_results(await asyncio.to_thread(lirc_health))
+        case "fake":
+            return [CheckResult("IR transmitter", "skip", 'ir.transport is "fake"')]
+
+
+_LIRC_STATUS: dict[CheckStatus, Status] = {
+    CheckStatus.OK: "ok",
+    CheckStatus.WARN: "warn",
+    CheckStatus.FAIL: "fail",
+}
+
+
+def lirc_results(health: Health) -> list[CheckResult]:
+    return [CheckResult(f"LIRC {c.name}", _LIRC_STATUS[c.status], c.detail) for c in health.checks]
+
+
 async def _network(name: str, check: Check) -> CheckResult:
     problem = await check()
     return CheckResult(name, "ok") if problem is None else CheckResult(name, "fail", problem)
@@ -188,7 +218,7 @@ async def _network(name: str, check: Check) -> CheckResult:
 
 def report(results: Sequence[CheckResult]) -> tuple[list[str], bool]:
     """(lines, all fine)."""
-    marks = {"ok": "ok  ", "fail": "FAIL", "skip": "skip"}
+    marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL", "skip": "skip"}
     lines = [
         f"{marks[r.status]}  {r.name}" + (f": {r.detail}" if r.detail else "") for r in results
     ]

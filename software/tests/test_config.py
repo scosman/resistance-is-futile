@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from irtx.backends.lirc import LircSettings
+from irtx.model import Emitters
 
 from stereo.amp.model import ZoneId
 from stereo.config import (
@@ -113,6 +115,35 @@ def test_layout_nics_allows_shared_ports(option2_data: Data) -> None:
 def test_audio_path_b_output_allowed_on_denon(option1_data: Data) -> None:
     _stereo(option1_data)["output"] = "stereo_both"
     assert validate_config(option1_data, "t").target("stereo").output == "stereo_both"
+
+
+def test_lirc_defaults_match_irtx() -> None:
+    lirc = load_config(CONFIG_DIR / "option1.toml").ir.lirc
+    assert lirc.settings() == LircSettings()
+
+
+def test_lirc_settings(option1_data: Data) -> None:
+    option1_data["ir"] |= {"transport": "lirc"}
+    option1_data["ir"]["lirc"] = {
+        "device": "/dev/lirc1",
+        "emitters": 2,
+        "max_timings": 301,
+        "max_send_duration_us": 0,
+        "max_space_us": 30_000,
+    }
+    settings = validate_config(option1_data, "t").ir.lirc.settings()
+    assert settings == LircSettings(
+        device="/dev/lirc1",
+        emitters=Emitters.TWO,
+        max_timings=301,
+        max_send_duration_us=None,
+        max_space_us=30_000,
+    )
+
+
+def test_lirc_table_optional(option1_data: Data) -> None:
+    del option1_data["ir"]["lirc"]
+    assert validate_config(option1_data, "t").ir.lirc.emitters == "both"
 
 
 # --- include and file errors -----------------------------------------------------------------
@@ -298,7 +329,21 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
     "nightly malformed": (lambda d: d["schedule"].update(nightly_reset="4:00"), "nightly_reset"),
     "nightly not a string": (lambda d: d["schedule"].update(nightly_reset=400), "nightly_reset"),
     "nightly hour 24": (lambda d: d["schedule"].update(nightly_reset="24:00"), "nightly_reset"),
-    "bad transport": (lambda d: d["ir"].update(transport="lirc"), "ir.transport"),
+    "bad transport": (lambda d: d["ir"].update(transport="serial"), "ir.transport"),
+    "lirc bad emitter": (lambda d: d["ir"]["lirc"].update(emitters=3), "ir.lirc.emitters"),
+    "lirc even max_timings": (
+        lambda d: d["ir"]["lirc"].update(max_timings=512),
+        "ir.lirc.max_timings: must be odd",
+    ),
+    "lirc max_timings over kernel limit": (
+        lambda d: d["ir"]["lirc"].update(max_timings=1025),
+        "ir.lirc.max_timings",
+    ),
+    "lirc negative space": (lambda d: d["ir"]["lirc"].update(max_space_us=-1), "ir.lirc"),
+    "lirc unknown key": (
+        lambda d: d["ir"]["lirc"].update(mask=3),
+        "ir.lirc.mask: Extra inputs are not permitted",
+    ),
     "zero chunk": (lambda d: d["ir"].update(chunk_presses=0), "ir.chunk_presses"),
     "record zones empty": (
         lambda d: d["record_player"].update(zones=[]),

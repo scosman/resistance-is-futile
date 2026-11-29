@@ -14,6 +14,9 @@ SCRIPTS = [
     INSTALL_SH,
     SOFTWARE_ROOT / "proxmox" / "create-container.sh",
     SOFTWARE_ROOT / "tests" / "install" / "install_test.sh",
+    # Run by create-container.sh --lirc.
+    SOFTWARE_ROOT / "irtx" / "deploy" / "host" / "install-host.sh",
+    SOFTWARE_ROOT / "irtx" / "deploy" / "lxc" / "lirc-passthrough.sh",
 ]
 UNIT = SOFTWARE_ROOT / "systemd" / "stereo.service"
 

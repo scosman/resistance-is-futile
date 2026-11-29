@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run on the Proxmox host: pass the LIRC device into an unprivileged LXC (cgroup allow + bind
 # mount), the same pattern as the USB DACs. Idempotent; restart the container afterwards.
-# Called by the main plan's container script; usable on its own.
+# Called by stereo's proxmox/create-container.sh --lirc; usable on its own.
 #   usage: lirc-passthrough.sh CTID [DEVICE]     (DEVICE defaults to /dev/lirc-mce)
 set -euo pipefail
 ctid=${1:?usage: $0 CTID [DEVICE]}

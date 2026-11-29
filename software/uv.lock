@@ -364,6 +364,21 @@ wheels = [
 ]
 
 [[package]]
+name = "irtx"
+version = "0.1.0"
+source = { editable = "irtx" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.18" },
+    { name = "pytest", specifier = ">=8.4" },
+    { name = "pytest-cov", specifier = ">=7.0" },
+    { name = "ruff", specifier = ">=0.14" },
+]
+
+[[package]]
 name = "markdown-it-py"
 version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -612,6 +627,7 @@ dependencies = [
     { name = "aioesphomeapi" },
     { name = "aiomqtt" },
     { name = "httpx" },
+    { name = "irtx" },
     { name = "pydantic" },
     { name = "typer" },
 ]
@@ -629,6 +645,7 @@ requires-dist = [
     { name = "aioesphomeapi", specifier = ">=46.32" },
     { name = "aiomqtt", specifier = ">=2.5.1" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "irtx", editable = "irtx" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "typer", specifier = ">=0.29.3" },
 ]

@@ -39,8 +39,8 @@ expect_in() {
 
 say "copying the software directory (a clean checkout has no .venv, .env or state)"
 mkdir -p "$SW"
-tar -C /src --exclude=./.venv --exclude=./.state --exclude=./.run --exclude=./.env \
-  --exclude=__pycache__ -cf - . | tar -C "$SW" -xf -
+tar -C /src --exclude=./.venv --exclude=./irtx/.venv --exclude=./.state --exclude=./.run \
+  --exclude=./.env --exclude=__pycache__ -cf - . | tar -C "$SW" -xf -
 
 say "install.sh --no-systemd"
 "$SW/install.sh" --no-systemd
@@ -64,6 +64,7 @@ say "the service user can run the CLI through the installed venv"
 (cd "$SW" && runuser -u stereo -- "$UV" run --frozen --no-sync --no-cache stereo --help) \
   >/dev/null || fail "stereo --help as the stereo user"
 runuser -u stereo -- stereo --help >/dev/null || fail "/usr/local/bin/stereo"
+runuser -u stereo -- irtx --help >/dev/null || fail "/usr/local/bin/irtx"
 
 say "system services by hand (no systemd here): dbus, avahi-daemon, nqptp"
 mkdir -p /run/dbus

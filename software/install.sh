@@ -22,7 +22,10 @@ BUILD_PACKAGES=(
   libplist-dev libsodium-dev uuid-dev libgcrypt20-dev xxd libplist-utils
   libavutil-dev libavcodec-dev libavformat-dev libswresample-dev systemd-dev
 )
-RUNTIME_PACKAGES=(avahi-daemon avahi-utils dbus alsa-utils curl ca-certificates iproute2 procps)
+# v4l-utils: ir-ctl, for checking the LIRC (MCE USB) transmitter by hand (irtx/deploy/).
+RUNTIME_PACKAGES=(
+  avahi-daemon avahi-utils dbus alsa-utils curl ca-certificates iproute2 procps v4l-utils
+)
 
 use_systemd=1
 
@@ -144,8 +147,9 @@ python_env() {
   mkdir -p "$PYTHON_DIR"
   printf 'export UV_PYTHON_INSTALL_DIR=%s\n' "$PYTHON_DIR" >/etc/profile.d/stereo-uv.sh
   (cd "$SOFTWARE_DIR" && UV_PYTHON_INSTALL_DIR="$PYTHON_DIR" "$UV" sync --frozen --no-dev)
-  # `stereo doctor`, `stereo ir ...` from any directory.
+  # `stereo doctor`, `stereo ir ...` and `irtx doctor` (the LIRC transmitter) from any directory.
   ln -sfn "$SOFTWARE_DIR/.venv/bin/stereo" /usr/local/bin/stereo
+  ln -sfn "$SOFTWARE_DIR/.venv/bin/irtx" /usr/local/bin/irtx
 }
 
 secrets_file() {

@@ -4,7 +4,7 @@ status: complete
 
 # Component: IR (codec, code table, transport, fakes, firmware)
 
-Package `stereo.ir`. Turns named Denon commands into raw timings, sends them through a thin ESPHome action, and provides the fakes the rest of the system is tested against. Research: [denon-ir-codes](../research/architecture-unknowns/denon-ir-codes/summary.md), [esphome-raw-transmitter](../research/architecture-unknowns/esphome-raw-transmitter/summary.md). The bench generator `stereo_v2/software/tools/gen_denon_ir.py` is the reference encoder; `codec.py` replaces it, and the tool is deleted once `stereo ir` exists.
+Package `stereo.ir`. Turns named Denon commands into raw timings, sends them through a swappable transport (the MCE USB transceiver over LIRC, or a thin ESPHome action on the ESP32; `ir.transport` picks one), and provides the fakes the rest of the system is tested against. Research: [denon-ir-codes](../research/architecture-unknowns/denon-ir-codes/summary.md), [esphome-raw-transmitter](../research/architecture-unknowns/esphome-raw-transmitter/summary.md); the LIRC side is the `irtx` package ([ir_lirc_transmitter](../../ir_lirc_transmitter/architecture.md)). The bench generator `stereo_v2/software/tools/gen_denon_ir.py` is the reference encoder; `codec.py` replaces it, and the tool is deleted once `stereo ir` exists.
 
 ## codec.py
 
@@ -85,9 +85,29 @@ class EsphomeTransport:
 
 Several API clients can be connected at once (HA's ESPHome integration stays connected for the legacy switches; `stereo` is a second client). That is supported by ESPHome.
 
+## lirc.py
+
+```python
+class LircTransport(IrTransport):
+    def __init__(self, settings: LircSettings, timeout_s: float,
+                 on_connection: Callable[[bool], None]) -> None   # settings from [ir.lirc]
+    problem: str | None          # why it isn't connected (failed health checks), for the CLI
+
+def plan_writes(timings: Sequence[int], caps: Capabilities) -> list[Write]
+    # Write(timings: positive pulse/space µs, pulse first and last; idle_after_us)
+```
+
+An adapter over irtx's `LircTransmitter` (`/dev/lirc-mce`, no `lircd`); neither package's interface changes. `stereo` depends on `irtx` as a uv path dependency (`irtx/`, editable).
+
+- **Connected** while `LircTransmitter.health()` has no failing check (device, permissions, open, send mode, emitters; a missing `mceusb` driver is only a warning). `start()` checks once; while not connected it checks again every 5 s and calls `on_connection(True)` when the device is back, which wakes the reconciler.
+- **send**: `IrNotConnected` at once if not connected. Otherwise the chunk is split with `plan_writes` against the transmitter's capabilities and each write goes out as `IrSequence.single(IrFrame(carrier_hz, write.timings))`, the `idle_after_us` slept in software after it, including the trailing press gap, so `send` returns only after the whole chunk has played, as with the ESP32.
+- **Splitting**: the kernel takes at most 1023 timings and 500 ms of air time per write (`ir.lirc` can lower them, and set `max_space_us` if mceusb turns out to cap long spaces). A write ends at a mark; when the rest doesn't fit, it ends before the longest space it could include (the latest, on ties). In a chunk that is a press gap, so N-I-N frames stay hardware-timed and only press gaps are timed in software, which can only make them longer. With the defaults a 15-bit press (~153 ms of marks and spaces) is one write; two Denon-K presses fit in one.
+- **Errors**: one worker thread runs every write in order, so a send whose caller is cancelled still finishes (with its gap) before the next starts. A `TransmitterError` before the first write of a send is `IrNotConnected` (nothing went out); once a write was attempted it is `IrSendUnknown`. No completion within `timeout_s` + the chunk's air time is `IrSendUnknown`. Every failure marks the transport not connected until the next health check passes.
+- `stop()` cancels the checks, closes the device once any send in flight has finished, and reports disconnected.
+
 ### Press and chunk format
 
-One `send` = one chunk = `chunk(code, n, press_gap_ms)`: n presses, each N-I-N followed by `press_gap_ms` of idle. The gap is inside the timings the ESP32 plays, so delayed or bunched Wi-Fi delivery can never put two presses closer than the gap. With `non_blocking: false` the call returns after the last idle period has elapsed on the device. At 197 ms per press + 300 ms gap, a 4-press chunk is about 2 s; one action call at 4 presses is 4 × 96 = 384 timings, far below the 32 KiB API message limit.
+One `send` = one chunk = `chunk(code, n, press_gap_ms)`: n presses, each N-I-N followed by `press_gap_ms` of idle. The gap is inside the timings the ESP32 plays, so delayed or bunched Wi-Fi delivery can never put two presses closer than the gap. With `non_blocking: false` the call returns after the last idle period has elapsed on the device. At 197 ms per press + 300 ms gap, a 4-press chunk is about 2 s; one action call at 4 presses is 4 × 96 = 384 timings, far below the 32 KiB API message limit. Over LIRC the same chunk goes out as one write per press (15-bit) with the press gaps timed in software ([lirc.py](#lircpy)).
 
 ## fake.py
 
@@ -148,12 +168,12 @@ remote_transmitter:
 
 ## CLI tools (in cli.py, using this package)
 
-- `stereo ir send <cmd|input> [--zone main|zone2] [--times N] [--transport esphome|fake]`: send named commands, e.g. `stereo ir send MAIN_PRESET_M40`.
+- `stereo ir send <cmd|input> [--zone main|zone2] [--times N] [--transport esphome|lirc|fake]`: send named commands, e.g. `stereo ir send MAIN_PRESET_M40`.
 - `stereo ir test-volume --gap-ms 150 [--zone main] [--pattern up|down|reverse] [--count 20]`: from a preset (or floor) start point, plays the pattern at that gap and prints the expected end level for the user to compare with the display. `reverse` is (3 up, 1 down) × count/4.
 - `stereo ir decode <pronto|timings-file>`: prints decoded codes (debugging captures).
 - `stereo ir test-settle [--zone main] [--presses 20] [--interval-ms 500]` (P3): preset -40, zone off, wait 10 s, zone on, then `presses` single volume-up presses at `interval-ms` starting immediately. Prints the level for each possible count of ignored presses (e.g. "-35.0 dB = first 10 ignored = ~5 s settle"); the user reads the display and picks the match.
 
-All three refuse to run while `stereo.service` is active (`systemctl is-active`), unless `--force`, because they move the amp behind the tracked state. After a forced run, `stereo` should be told to re-anchor (Fix button).
+Every tool takes `--transport esphome|lirc|fake` (default `ir.transport`); with `lirc` it stops with the failed health checks if the transceiver isn't ready. All three refuse to run while `stereo.service` is active (`systemctl is-active`), unless `--force`, because they move the amp behind the tracked state. After a forced run, `stereo` should be told to re-anchor (Fix button).
 
 ## Tests
 
@@ -161,5 +181,7 @@ All three refuse to run while `stereo.service` is active (`systemctl is-active`)
 - Round trip: `decode(encode_press(c)) == [c]` for every code in the tables; `decode(chunk(c, n, gap)) == [c] * n`.
 - Denon-K bytes equal Denon's printed bytes for Quick Select (e.g. `54 32 40 41 12 13`).
 - `press_with_gap`: last space ≥ gap; no other durations changed.
+- `plan_writes`: a 15-bit 4-press chunk is 4 writes with the press gaps between; Denon-K keeps two presses per write; long spaces over `max_space_us` are cut out; a property test (random timings and limits) that the writes replay the timings exactly and each fits the limits.
+- `LircTransport` against a fake kernel `SysIO`: writes and gaps of a chunk, carrier per send; missing device → `IrNotConnected`, nothing written, connects once the device appears; a failing ioctl before the write → `IrNotConnected`; a failing or later write → `IrSendUnknown`; a stuck send times out as `IrSendUnknown`; a cancelled send finishes its gap before the next write.
 - `EsphomeTransport` with a stubbed `APIClient`: missing action → not connected; timeout → `IrSendUnknown`; not connected → `IrNotConnected`; payload shape.
 - `FakeDenonAmp`: each rule above has a test.

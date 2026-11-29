@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal
 
 import aiomqtt
 import typer
+from irtx.backends.lirc import LircTransmitter
+from irtx.model import Health
 
 from stereo.amp.model import ZoneId, level_to_db
 from stereo.app import App, Paths, serve
@@ -26,6 +28,7 @@ from stereo.doctor import report, run_checks, run_command, unit_active
 from stereo.ha.rest import HaRest
 from stereo.ir import tools
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, HeldKeyError
+from stereo.ir.lirc import LircTransport
 from stereo.ir.tools import ToolError
 from stereo.ir.transport import EsphomeTransport, IrError, IrTransport
 from stereo.logs import setup_logging
@@ -50,7 +53,7 @@ DevOpt = Annotated[
 ]
 ZoneOpt = Annotated[ZoneId, typer.Option("--zone")]
 TransportOpt = Annotated[
-    Literal["esphome", "fake"] | None,
+    Literal["esphome", "lirc", "fake"] | None,
     typer.Option("--transport", help="Default: ir.transport from the config."),
 ]
 ForceOpt = Annotated[bool, typer.Option("--force", help="Run even while stereo.service is active.")]
@@ -125,6 +128,7 @@ def doctor(config: ConfigOpt = None) -> None:
             cfg,
             env,
             check_ir=lambda: _check_ir(cfg, secrets),
+            lirc_health=lambda: _lirc_health(cfg),
             check_mqtt=lambda: _check_mqtt(cfg, secrets),
             check_ha=lambda: _check_ha(cfg, secrets),
         )
@@ -143,6 +147,11 @@ async def _check_ir(cfg: Config, secrets: Secrets) -> str | None:
             return None
     except ToolError as e:
         return str(e)
+
+
+def _lirc_health(cfg: Config) -> Health:
+    with LircTransmitter(cfg.ir.lirc.settings()) as transmitter:
+        return transmitter.health()
 
 
 async def _check_mqtt(cfg: Config, secrets: Secrets) -> str | None:
@@ -199,13 +208,30 @@ async def _esphome(cfg: Config, secrets: Secrets) -> AsyncIterator[IrTransport]:
 
 
 @asynccontextmanager
+async def _lirc(cfg: Config) -> AsyncIterator[IrTransport]:
+    transport = LircTransport(cfg.ir.lirc.settings(), cfg.ir.timeout_s, lambda up: None)
+    await transport.start()
+    try:
+        if not transport.connected:
+            raise ToolError(f"LIRC transmitter not ready: {transport.problem}")
+        yield transport
+    finally:
+        await transport.stop()
+
+
+@asynccontextmanager
 async def _tool_transport(
     cfg: Config, env: dict[str, str], kind: str | None
 ) -> AsyncIterator[tuple[IrTransport, FakeDenonAmp | None]]:
-    if (kind or cfg.ir.transport) == "esphome":
-        async with _esphome(cfg, Secrets.from_env(env)) as transport:
-            yield transport, None
-        return
+    match kind or cfg.ir.transport:
+        case "esphome":
+            async with _esphome(cfg, Secrets.from_env(env)) as transport:
+                yield transport, None
+            return
+        case "lirc":
+            async with _lirc(cfg) as transport:
+                yield transport, None
+            return
     amp = FakeDenonAmp(FakeAmpConfig.from_amp_config(cfg.amp))
     fake = FakeIrTransport(amp, RealClock())
     await fake.start()

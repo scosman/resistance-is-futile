@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from stereo.amp.ir_driver import initial_state
 from stereo.amp.model import ZoneId
 from stereo.app import App, Paths, serve
 from stereo.clock import FakeClock
@@ -20,7 +21,9 @@ from stereo.config import Config, Secrets, validate_config
 from stereo.ha.mqtt import OFFLINE, ONLINE, STATE_TOPIC, STATUS_TOPIC, FakeBroker, FakeMqttClient
 from stereo.ha.rest import HaRest
 from stereo.ir.codes import CODES, Cmd
-from stereo.ir.fake import FakeDenonAmp
+from stereo.ir.fake import FakeDenonAmp, FakeIrTransport
+from stereo.ir.lirc import LircTransport
+from stereo.ir.transport import EsphomeTransport
 
 MAIN, ZONE2 = ZoneId.MAIN, ZoneId.ZONE2
 FAKE_SHAIRPORT = Path(__file__).parent / "fake_shairport.py"
@@ -260,3 +263,17 @@ def test_paths() -> None:
     env = {"STATE_DIRECTORY": "/var/lib/stereo:/other", "RUNTIME_DIRECTORY": "/run/x"}
     assert Paths.for_mode(False, env) == Paths(Path("/var/lib/stereo"), Path("/run/x"))
     assert Paths(Path("/s"), Path("/r")).state_file == Path("/s/state.json")
+
+
+@pytest.mark.parametrize(
+    ("transport", "kind"),
+    [("esphome", EsphomeTransport), ("lirc", LircTransport), ("fake", FakeIrTransport)],
+)
+async def test_transport_chosen_by_config(
+    option1_data: dict[str, Any], tmp_path: Path, transport: str, kind: type
+) -> None:
+    rig = AppRig(make_config(option1_data, tmp_path), tmp_path, FakeBroker())
+    cfg = rig.cfg.model_copy(update={"ir": rig.cfg.ir.model_copy(update={"transport": transport})})
+    app = App(cfg, Secrets(), rig.paths, mqtt=FakeMqttClient(FakeBroker()), plug=rig.rest)
+    assert isinstance(app._transport(initial_state(cfg.amp), lambda up: None), kind)
+    await rig.rest.aclose()

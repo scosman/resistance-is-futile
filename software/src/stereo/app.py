@@ -4,7 +4,8 @@ Wiring order (each step needs the one before):
 
 1. HA bridge subscriptions, then the MQTT task (the state load may need the retained copy).
 2. `StateStore.load()`: `state.json`, else retained `stereo/state` (3 s), else unknown.
-3. IR transport → `IrAmpDriver` (believed state from 2) → `AmpReconciler`.
+3. IR transport (`ir.transport`: ESP32, LIRC or fake) → `IrAmpDriver` (believed state
+   from 2) → `AmpReconciler`.
 4. `OutdoorController`, then the `Controller` (status → bridge), then HA commands → Controller.
 5. `ReceiverSupervisor` (events → Controller, `default_airplay_volume` from the Controller).
 6. Transport started, then the reconciler, Controller, outdoor and supervisor tasks.
@@ -34,6 +35,7 @@ from stereo.ha.bridge import HaBridge
 from stereo.ha.mqtt import AiomqttClient, MqttClient, MqttStateMirror
 from stereo.ha.rest import HaRest
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, FakeZoneState
+from stereo.ir.lirc import LircTransport
 from stereo.ir.transport import EsphomeTransport, IrTransport
 from stereo.outdoor import OutdoorController, PlugSwitch
 from stereo.receivers.supervisor import ReceiverSupervisor
@@ -217,6 +219,8 @@ class App:
                 cfg.ir.timeout_s,
                 on_connection,
             )
+        if cfg.ir.transport == "lirc":
+            return LircTransport(cfg.ir.lirc.settings(), cfg.ir.timeout_s, on_connection)
         self.fake_amp = FakeDenonAmp(FakeAmpConfig.from_amp_config(cfg.amp), _fake_zones(believed))
         log.warning("IR transport is fake: no IR is sent")
         return FakeIrTransport(self.fake_amp, self._clock, on_connection=on_connection)

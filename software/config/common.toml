@@ -28,12 +28,19 @@ range_presses = 100
 airplay_input = "cd"
 
 [ir]
-transport = "esphome"          # "esphome" | "fake"
-host = "192.168.1.229"
-expected_name = "stereo-ir"
+transport = "lirc"             # "lirc" (MCE USB transceiver) | "esphome" (ESP32) | "fake"
+host = "192.168.1.229"         # esphome only
+expected_name = "stereo-ir"    # esphome only
 press_gap_ms = 300             # idle time after each press; IR timing test sets the real value
 chunk_presses = 4              # presses per transmit call; bounds cancel latency
-timeout_s = 5.0                # reply margin on top of each chunk's air time
+timeout_s = 5.0                # margin on top of each chunk's air time
+
+[ir.lirc]                      # lirc only; defaults shown
+# device = "/dev/lirc-mce"     # default: /dev/lirc-mce (udev symlink), else first /dev/lircN that can send
+emitters = "both"              # "1" | "2" | "both": emitter jack(s) to drive
+max_timings = 1023             # per write (odd); kernel limit
+max_send_duration_us = 500000  # air time per write; kernel limit; 0 = no limit
+max_space_us = 0               # longer spaces are timed in software; 0 = no limit
 
 [record_player]
 input = "phono"
