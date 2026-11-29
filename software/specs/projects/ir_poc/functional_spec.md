@@ -1,5 +1,5 @@
 ---
-status: complete
+status: draft
 ---
 
 # Functional Spec: IR proof of concept
@@ -13,6 +13,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - Amp turns on when music starts and goes to standby only after 5+ minutes paused/stopped.
 - Recovers from reboots (Proxmox, containers, MQTT, Home Assistant, the ESP32, the amp losing power) with no manual fixes.
 - Volume safety: never above a configured cap, including "set volume to 100".
+- Record player: a Home Assistant "Record Player" switch turns the amp on and switches to Phono; a "Record Volume" slider controls the main zone volume while AirPlay isn't playing. AirPlay is used 99.9% of the time, so AirPlay start stays the fast path.
 
 ## Hardware context
 
@@ -25,19 +26,19 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 
 ## Components (functional responsibilities)
 
-1. **AirPlay receivers**: one shairport-sync (AirPlay 2) instance per target, each with its own IP (one per container) and its own audio output. Each reports session active start/end and volume (AirPlay dB: 0 to -30, -144 = mute). Denon-feeding receivers use `ignore_volume_control` (bit-perfect, volume reported only); the outdoor receiver uses shairport-sync's own digital volume.
+1. **AirPlay receivers**: one shairport-sync (AirPlay 2) instance per target, each with its own IP (one per container) and its own audio output. Each reports session active start/end and volume: the receiver's own saved AirPlay volume, which the phone's buttons and Siri adjust (AirPlay dB: 0 to -30, -144 = mute). Denon-feeding receivers use `ignore_volume_control` (bit-perfect, volume reported only); the outdoor receiver uses shairport-sync's own digital volume.
 2. **Thin IR transmitter (ESP32 firmware)**: no codes stored. One action that plays given pulse/space timings at a given carrier, repeated N times with a gap. Flashed once.
 3. **IR codec + Denon code table (Python)**: encodes Denon IR codes into timings; named commands: power on/off (discrete), main zone on/off, Zone 2 on/off, input select (discrete), master volume up/down, master volume presets (0 / -20 / -40 dB), Zone 2 volume up/down and presets (if they exist), mute toggle. Builds sequences ("N × up with gap G", "3 up, 1 down × K") and chunks long ones.
 4. **Amp driver interface**: power, zone on/off, input, set exact volume, step, preset. IR implementation now; RS-232 implementation later with no other changes.
 5. **Zone controller / policy service (Python)**: maps AirPlay targets to zones, owns tracked state, decides what to send. Behaviour below.
 6. **Outdoor controller**: turns the smart plug on/off from the outdoor receiver's activity (via Home Assistant).
-7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, tracked volume per zone, amp power state, P2 Zone 2 volume slider.
+7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Record Volume" slider, tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
 8. **CLI tools**: IR timing test, send-any-named-code test (see Tools).
 
 ## Install and maintenance
 
 - **Repo holds everything**: Python service, config, ESPHome firmware YAML, install scripts, Proxmox container script, docs. Nothing hand-edited inside the container.
-- **One container, several network interfaces**: one Debian 13 unprivileged LXC with one network interface (own IP/MAC) per AirPlay target, USB DACs passed through. Each shairport-sync instance binds to its own interface; one shared NQPTP. Research item: confirm shairport-sync 5.6 multi-instance works this way. Fallback: one container per target running the same repo with a `--target` flag.
+- **One container, several AirPlay targets**: one Debian 13 unprivileged LXC, USB DACs passed through, one shared NQPTP, one shairport-sync instance per target. Network layout is a config choice, both supported: (A, default) one IP, a different port per instance; (B) one network interface (own IP/MAC) per instance, with the ARP/routing sysctls from research. shairport-sync 5.6.3+ supports both ([research](research/architecture-unknowns/summary.md)). Fallback: one container per target running the same repo with a `--target` flag.
 - **One service**: `uv run stereo` reads the config, generates each shairport-sync config at startup, launches and supervises one instance per target, and runs the IR/policy logic. NQPTP runs as its own small system service (privileged ports, shared). Both installed by the install script; nothing else to configure.
 - **Install, two steps**: (1) on the Proxmox host, `./proxmox/create-container.sh` creates the container (N interfaces, USB DAC passthrough) via `pct`; (2) in the container, `git clone … && ./install.sh`: idempotent; apt packages, pinned shairport-sync and NQPTP builds, `uv sync`, `stereo` + NQPTP services, `.env` from a template.
 - **Updates**: `git pull && systemctl restart stereo` (or a `stereo update` wrapper).
@@ -55,16 +56,22 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
   - Option 2: "Front Room" → main, "Kitchen Speakers" → Zone 2, independent.
   - Plus "Outdoor Speakers" → smart plug + software volume.
 - Volume curve and cap per zone (AirPlay 0..-30 dB mapped onto a Denon dB range, rounded to 0.5 dB, clamped to [floor, cap]).
-- Inputs per zone (main: the optical input; Zone 2: an analog input, e.g. CD).
+- Inputs per zone (main: the optical input; Zone 2: an analog input, e.g. CD). Record player input (Phono) and which zones it plays in (default: main only).
+- Audio path for Option 1 (one target → both zones), both supported: (A, default) both zones fed from the DAC's analog out, main zone selects the analog input too; (B, later phase) one receiver writes to both the optical and analog outputs via an ALSA multi device, main stays on optical.
+- Anchor method per zone: `preset` (IR volume presets, fast) or `floor` (step down past the bottom of the range, then up; slow but always works). Chosen from the bench test.
+- Network layout (A/B above), nightly reset time (default 04:00, can be disabled).
 - Standby delay (default 5 min), IR gap, power-on settle delay.
 
 ## Behaviour
 
-- **Start**: on a target's active start, if its zone(s) are off: power on (discrete), wait the settle delay (amp ignores commands while starting; ~1–3 s, measure), select input, then set volume to the current AirPlay level. Volume events arriving during the settle wait are queued; latest wins.
+- **Start**: on a target's active start, if its zone(s) are off: power on (discrete). Fast path: the amp keeps its last input and level (Power On Level = Last), and standby repair always leaves it on the AirPlay input at the tracked level, so if tracked state already matches (input and volume) nothing else is sent and audio plays as soon as the amp is up. Otherwise wait the settle delay (amp ignores commands while starting; ~1–4 s, measure), select input, then set volume to the receiver's AirPlay volume. Volume events arriving before or during start are queued; latest wins. The first volume a receiver reports after a shairport-sync restart is its configured default, not a real level; don't act on it.
 - **Volume**: compute the target Denon dB from the AirPlay volume through the curve and cap; send the step delta from the tracked level (single gapped presses, never held). Latest value wins: debounce bursts (~150–250 ms) and cancel in-flight sequences when a newer target arrives. Mute (-144) maps to a floor level (mute is toggle-only over IR, so avoid it).
-- **Exact set strategy**: from a tracked level, step the delta. If tracked state is unknown or a "fix" is requested, anchor on a preset ≤ the current level (never jump up), then step to the target. If the level is below -40 dB (no lower preset), only fix while silent.
-- **Standby with repair**: after the standby delay with no activity, while silent: snap to a preset, step back to the last volume (so the next session resumes at the same level and state is exact), then power the zone(s) off. Resuming playback within the delay cancels standby.
+- **Exact set strategy**: from a tracked level, step the delta. If tracked state is unknown or a "fix" is requested, anchor (never jump up), then step to the target. Anchor per zone config: `preset` snaps to the highest preset ≤ the current level (-20 or -40 dB; avoid 0 dB), and below -40 dB only fixes while silent; `floor` steps down past the bottom of the range (only while silent), then steps up.
+- **Standby with repair**: after the standby delay with no activity, while silent: anchor (per zone config), step back to the last volume (so the next session resumes at the same level and state is exact), select the AirPlay input, then power the zone(s) off. Resuming playback within the delay cancels standby.
 - **Fix stereo volume (HA button)**: re-anchor as above; realigns tracked state with the amp.
+- **Nightly reset**: at the configured time (default 04:00), if nothing is playing and the record player is off: power on, repair as in standby (anchor, step back, AirPlay input), power off. Catches drift and recovers state after an amp power loss. Skipped and retried next night if anything is active.
+- **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level (no change unless repair is needed). Volume then follows the Record Volume slider. Off → select the AirPlay input; if no AirPlay target is playing on that zone, run standby repair and power off. While on, the record player has no activity signal, so standby never triggers on its own.
+- **Record Volume slider (HA)**: controls the main zone and shares its tracked state (same curve and cap as AirPlay, shown on the same scale). Works whether or not AirPlay is playing. If AirPlay starts while the record player is on, the AirPlay start wins: switch to the AirPlay input, the Record Player switch turns off, and AirPlay volume takes over. AirPlay's own saved volume is not changed by the slider (AirPlay is one-way).
 - **Outdoor**: smart plug on at active start, off after the standby delay; volume handled in software by the receiver.
 - **Recovery**: tracked state persisted to disk. On service restart, state is trusted if the amp hasn't been power-cycled; otherwise re-anchor before the next volume change. Restarts of shairport-sync, MQTT, HA or the ESP32 never cause a volume jump or an above-cap level. Retained MQTT state is not re-run as events.
 - **Safety**: no code path sets the volume above the cap; malformed or missing volume never results in a high level.
@@ -76,14 +83,29 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 
 ## Research (agentic, early, search is enough)
 
+Done: [research/architecture-unknowns/summary.md](research/architecture-unknowns/summary.md).
+
 - X-Fi HD on Linux: class compliant? Optical and line out simultaneously, or exposed separately and controllable? (Fallback: separate analog DAC.)
 - Denon IR codes for the AVR-2308CI/888 family: confirm discrete power/zone/input codes, master and Zone 2 volume presets, Zone 2 up/down codes; encoding format (Denon/Kaseikyo 48-bit).
 - ESPHome: user-defined actions with int arrays, raw transmit limits (max timings per call, RMT buffer), carrier settings.
 - shairport-sync multi-target on Proxmox (one container per target, USB DAC passthrough, NQPTP ports, IPv6/mDNS gotchas, active-state events and timeouts).
 
-## Manual validation (last phase, non-blocking)
+## Bench test (prerequisite, before implementation)
 
-Which IR codes the 888 accepts (presets, Zone 2); fastest reliable gap; amp settle time after power on; Home app / Siri "play on stereo"; Siri volume; Option 1 vs Option 2 choice; outdoor plug; DAC outputs into the right inputs; received audio format (P3).
+Which volume preset codes the 888 accepts (main and Zone 2), how they interact with Volume Limit, Zone 2 step size, and whether stepping below the minimum lands on a known floor. Run with test buttons added to the existing blaster firmware (`esphome/stereo-ir.yaml`); procedure and results in `stereo_v2/docs/bench_ir_presets.md`. Result sets the anchor method per zone.
+
+## Manual validation (late phase, non-blocking)
+
+Fastest reliable IR gap; amp settle time after power on; whether "Last" survives the amp losing mains power; Home app / Siri "play on stereo"; Siri volume; outdoor plug; DAC outputs into the right inputs; record player switch and slider; received audio format (P3); X-Fi HD checklist from research.
+
+## Final decisions (last phase, after real testing)
+
+Real tests decide the final config; the software supports every option below, and each comes with a planned test:
+- Option 1 vs Option 2 targets.
+- Option 1 audio path: A (analog to both zones) vs B (ALSA multi, optical main).
+- Network layout: A (one IP, ports) vs B (one NIC per target).
+- Anchor method per zone: preset vs floor (from the bench test).
+- IR gap and settle delay values.
 
 ## Out of scope / later
 
