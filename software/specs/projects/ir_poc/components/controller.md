@@ -120,7 +120,7 @@ With target `t` and believed range `[lo, hi]`:
 
 ### Anchors
 
-- **preset:** candidates = zone presets `p ≤ max(lo, SAFE)` with `SAFE = -80` (-40 dB). Choose the highest candidate. Every possible actual level is either above it (so it is a drop) or below -40 dB (so the jump lands on a quiet level). The 0 dB preset is never a candidate: config validation rejects presets above the cap, and the defaults list only -20 and -40.
+- **preset:** candidates = zone presets `p ≤ max(lo, SAFE)` with `SAFE = -80` (-40 dB). Choose the highest candidate. Every possible actual level is either above it (so it is a drop) or below -40 dB (so the jump lands on a quiet level). The 0 dB preset is never a candidate: the defaults list only -20 and -40, and config validation rejects any preset above -20 dB. A preset above the zone's cap (e.g. -20 dB with Zone 2's -25 dB cap) stays usable: by the rule above it is only chosen when `lo` is already at or above it, so it is always a drop.
 - **floor:** step down `ceil((hi - floor) / step) + 2` presses in chunks; each confirmed chunk narrows `hi` toward `floor`. Done when `hi == floor`, at which point `lo == hi == floor`. Allowed while silent, or while playing when the range isn't narrow (then it's the only safe way back to exact) or when the user pressed Fix.
 - If a zone's method is `preset` but no candidate exists, it falls back to `floor`.
 

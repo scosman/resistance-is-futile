@@ -241,7 +241,7 @@ volume_range_db = 50
 
 Option 2 differs only in targets: `front_room` (`zones = ["main"]`, `output = "hw:CARD=HD,DEV=1"`, main `airplay_input = "dvd"`), `kitchen` (`zones = ["zone2"]`, `output = "hw:CARD=HD,DEV=0"`), and `outdoor`. In layout B each target also gets `address` and `interface`, and all ports may be 7000.
 
-Validation rules (startup fails with a clear message): every zone is driven by at most one target; `cap_db > min_db`; preset/floor values are multiples of the zone step; `zone2_offset_db` only when a target drives both zones; `output` uses `CARD=` (never a bare index); ports/addresses unique per layout; `kind = "outdoor"` has `plug_entity` and no `zones`.
+Validation rules (startup fails with a clear message): every zone is driven by at most one target; `cap_db > min_db`; preset/floor values are multiples of the zone step; no preset above -20 dB; `zone2_offset_db` only when a target drives both zones; `output` uses `CARD=` (never a bare index); ports/addresses unique per layout; `kind = "outdoor"` has `plug_entity` and no `zones`.
 
 **Option 1 audio path.** Default (A): the "Stereo" target writes to the X-Fi analog out, and both zones select the analog input. The later-phase alternative (B) sets the target's `output` to an ALSA `multi` PCM (`stereo_both`) that writes the same stream to optical (DEV=1) and analog (DEV=0); main then uses `airplay_input = "dvd"`. For B, `stereo` renders an `asound.conf` fragment into `/run/stereo/` and points `ALSA_CONFIG_PATH` at it for that child. B is built in its own phase and only enabled by config.
 
