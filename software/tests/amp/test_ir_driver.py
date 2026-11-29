@@ -6,13 +6,13 @@ import pytest
 
 from stereo.amp.driver import SafetyError
 from stereo.amp.ir_driver import initial_state, zone_caps
-from stereo.amp.model import LevelRange, ZoneState
+from stereo.amp.model import LevelRange, ZoneId, ZoneState
 from stereo.config import load_config
 from stereo.ir.codec import decode
 from stereo.ir.codes import ZONE2_INPUTS
 from stereo.ir.transport import IrNotConnected, IrSendUnknown
 
-from .rig import MAIN, ZONE2, Rig, believing, truth
+from .rig import MAIN, ZONE2, Rig, believing, make_config, truth
 
 type MakeRig = Callable[..., Rig]
 
@@ -265,3 +265,29 @@ async def test_sends_decode_to_the_named_codes(make_rig: MakeRig) -> None:
     await run(rig, rig.driver.preset(ZONE2, -80))
     assert decode(rig.transport.sends[0].timings) == [ZONE2_INPUTS["tv"]]
     assert rig.sent() == [("ZONE2_INPUT_tv", 1), ("ZONE2_PRESET_M40", 1)]
+
+
+def test_initial_state_uses_saved_zones_that_fit(option1_data: dict) -> None:
+    cfg = make_config(option1_data)
+    saved = {
+        ZoneId.MAIN: ZoneState(True, "cd", LevelRange(-80, -70)),
+        ZoneId.ZONE2: ZoneState(False, None, LevelRange.at(-90)),
+    }
+    assert initial_state(cfg.amp, saved).zones == saved
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        ZoneState(True, "cd", LevelRange(-400, -70)),  # below the floor (config changed)
+        ZoneState(True, "cd", LevelRange(-70, 100)),  # above the top
+        ZoneState(True, "optical", LevelRange.at(-70)),  # not an input of the zone
+    ],
+)
+def test_initial_state_drops_saved_zones_that_do_not_fit(
+    option1_data: dict, zone: ZoneState
+) -> None:
+    cfg = make_config(option1_data)
+    state = initial_state(cfg.amp, {ZoneId.MAIN: zone})
+    unknown = initial_state(cfg.amp)
+    assert state.zones == unknown.zones

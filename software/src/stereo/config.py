@@ -21,6 +21,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from stereo.amp.model import Level, ZoneId, db_to_level
+from stereo.ir.codes import INPUTS
 
 SOFTWARE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = Path("config/option1.toml")
@@ -119,7 +120,17 @@ class AmpConfig(_Model):
         missing = [z.value for z in ZoneId if z not in zones]
         if missing:
             raise ValueError(f"missing zone(s): {', '.join(missing)}")
+        problems = [
+            (f"{zone}.airplay_input", _input_problem(zone, z.airplay_input))
+            for zone, z in zones.items()
+            if z.airplay_input not in INPUTS[zone]
+        ]
+        _rule_errors(problems)
         return zones
+
+
+def _input_problem(zone: ZoneId, name: str) -> str:
+    return f"{zone} has no input {name!r} (one of: {', '.join(sorted(INPUTS[zone]))})"
 
 
 class IrConfig(_Model):
@@ -263,6 +274,11 @@ class Config(_Model):
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
         problems: list[tuple[str, str]] = []
+        for zone in self.record_player.zones:
+            if self.record_player.input not in INPUTS[zone]:
+                problems.append(
+                    ("record_player.input", _input_problem(zone, self.record_player.input))
+                )
         _check_unique(problems, self.targets, "key")
         _check_unique(problems, self.targets, "device_id")
         driven_by: dict[ZoneId, str] = {}

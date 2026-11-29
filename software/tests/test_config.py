@@ -308,6 +308,14 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
         lambda d: d["record_player"].update(zones=["main", "main"]),
         "record_player.zones: duplicate zones",
     ),
+    "airplay input not in zone": (
+        _zone("main", airplay_input="optical"),
+        "amp.zones.main.airplay_input: main has no input 'optical'",
+    ),
+    "record input not in zone": (
+        lambda d: d["record_player"].update(input="usb", zones=["main", "zone2"]),
+        "record_player.input: zone2 has no input 'usb'",
+    ),
     "ha url scheme": (lambda d: d["ha"].update(url="192.168.1.10:8123"), "ha.url"),
     "mqtt port range": (lambda d: d["ha"].update(mqtt_port=70000), "ha.mqtt_port"),
 }

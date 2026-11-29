@@ -120,15 +120,29 @@ class Rig:
 
         self.transport.send = recorded_send  # type: ignore[method-assign]
         self.changes: list[AmpState] = []
+        self.amp_listener: Callable[[AmpState], None] | None = None
+        """Also told of every believed-state change (a Controller on top of the rig)."""
+        self.job_listener: Callable[[Job, JobOutcome], None] | None = None
+
+        def changed(state: AmpState) -> None:
+            self.changes.append(state)
+            if self.amp_listener is not None:
+                self.amp_listener(state)
+
+        def job_done(job: Job, outcome: JobOutcome) -> None:
+            self.jobs.append((job, outcome))
+            if self.job_listener is not None:
+                self.job_listener(job, outcome)
+
         self.driver = IrAmpDriver(
-            self.transport, cfg.amp, cfg.ir, self.clock, believed(self.amp), self.changes.append
+            self.transport, cfg.amp, cfg.ir, self.clock, believed(self.amp), changed
         )
         self.jobs: list[tuple[Job, JobOutcome]] = []
         self.rec = AmpReconciler(
             self.driver,
             self.clock,
             debounce_s=cfg.schedule.debounce_ms / 1000,
-            on_job_done=lambda job, outcome: self.jobs.append((job, outcome)),
+            on_job_done=job_done,
         )
         self.task: asyncio.Task[None] | None = None
 

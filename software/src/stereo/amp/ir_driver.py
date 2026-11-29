@@ -1,7 +1,7 @@
 """`IrAmpDriver`: the AVR-888 over IR, with the believed state updated from confirmed sends."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from stereo.amp.driver import SafetyError, ZoneCaps
 from stereo.amp.model import AmpState, Level, LevelRange, ZoneId, ZoneState, db_to_level
@@ -31,15 +31,23 @@ def zone_caps(cfg: AmpConfig) -> dict[ZoneId, ZoneCaps]:
     }
 
 
-def initial_state(cfg: AmpConfig) -> AmpState:
-    """No saved state at all: power, input and level all unknown, so the first desired state
-    sends the discrete codes (startup itself sends nothing: there is no desired state yet)."""
-    return AmpState(
-        {
-            zone: ZoneState(on=None, input=None, level=caps.unknown_range())
-            for zone, caps in zone_caps(cfg).items()
-        }
-    )
+def initial_state(cfg: AmpConfig, saved: Mapping[ZoneId, ZoneState] | None = None) -> AmpState:
+    """The believed state to start from: each saved zone that still fits the config (level
+    range within [floor, top], an input the zone has), else fully unknown (power, input and
+    level), so the first desired state sends the discrete codes. Startup itself sends nothing:
+    there is no desired state yet."""
+    zones = {}
+    for zone, caps in zone_caps(cfg).items():
+        z = (saved or {}).get(zone)
+        if z is None or not _fits(z, caps):
+            z = ZoneState(on=None, input=None, level=caps.unknown_range())
+        zones[zone] = z
+    return AmpState(zones)
+
+
+def _fits(z: ZoneState, caps: ZoneCaps) -> bool:
+    in_range = caps.floor <= z.level.lo and z.level.hi <= caps.top
+    return in_range and (z.input is None or z.input in caps.inputs)
 
 
 class IrAmpDriver:

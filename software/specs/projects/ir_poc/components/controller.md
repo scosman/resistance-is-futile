@@ -161,10 +161,11 @@ class ControllerState:
 
 A zone has at most one owner. It is on while it has an owner, or while its standby repair hasn't finished.
 
-- `active_start` or `resume` for target T: T takes every zone in `T.zones`, **preempting the record player** if it held main (then `record_on = False`, published to HA). Cancels those zones' standby timers.
+- `active_start` or `resume` for target T: T takes every zone in `T.zones`, **preempting the record player** if it held main (then `record_on = False`, published to HA). Cancels those zones' standby timers. Only a real start preempts the record player, i.e. T was not already playing: shairport-sync also sends a resume after a flush (seek, track skip), and skipping a track on the Zone 2 stream must not switch the record player off. A resume while T plays leaves record-held zones alone.
 - `pause` or `active_end` for T (also `process_exited`): T stays owner but is not playing; start the zones' standby timers (`standby_delay_s`).
 - Record switch on: record takes `record_player.zones` (main), preempting any AirPlay owner there. Starts the auto-off timer (`auto_off_h`, measured from `record_since`, which is persisted, so a restart doesn't extend it).
 - Record switch off, or auto-off: record releases its zones. A zone with an active, playing AirPlay target is re-owned by it; otherwise the zone goes straight to standby repair (no 5-minute wait, matching the spec "turn record player off → sets input back, turns off").
+- Release to a standby repair (standby expiry, record off): `last_level[zone]` is first set to the driving target's AirPlay level (its curve of `airplay_db`, Option 1 Zone 2 at the offset) when known, so the repair restores the AirPlay resume level, not a Record Volume slider level. With Power On Level = Last the next AirPlay start comes on at the restored level and only steps after the settle delay, so a louder slider level would play loud for that long. The next record-on then starts at the AirPlay level (the quiet side). A zone with no owner is likewise desired at that AirPlay level whenever it is known, so a Record Volume change while idle or during a repair (the nightly reset, a release repair in progress) is never what a repair restores; it stays in `last_level` as the next record-on level.
 
 ### Desired state per zone
 
