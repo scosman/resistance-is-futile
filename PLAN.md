@@ -1,0 +1,76 @@
+# Denon AVR-888 RS-232 mod: build plan
+
+> **Status (2026-11-29): PARKED for later.** Current direction is the IR proof of concept: `software/specs/projects/ir_poc/`. This RS-232 (CX901) mod plan stays here as the upgrade path if IR's UX isn't good enough. Its hardware findings remain valid.
+
+Goal: add serial (Denon RS-232 protocol) control to the AVR-888 by tapping the main processor's serial lines at the unused header CX901, so Home Assistant can set exact volume, power and input. The 888 runs the same firmware as the AVR-2308CI (CPU part 00D GEN 8610) but omits the serial chip and DB-9 port.
+
+Current working pinout (CX901, counted from the bottom in the manual photo): pins 3 and 4 = processor TX/RX (which is which TBD), pin 5 = probably ground (to confirm).
+
+Background and evidence: see [docs/FINDINGS.md](docs/FINDINGS.md).
+
+## 0. Verify the software plan (before buying anything)
+
+A working serial link is useless if the software side doesn't come together, so prove the full stack first. This folder becomes the repo: it's the seed of the real software.
+
+- [ ] TODO: initialize the repo.
+- [ ] TODO: AirPlay receiver: shairport-sync (AirPlay 2) in a Proxmox container, output to the MacBook's optical port. Confirm it appears in the Home app, Siri "play X on the stereo" works, and the received format (AAC vs ALAC) shows in the logs.
+- [ ] TODO: start/stop signals: confirm shairport-sync publishes active start/end and volume over MQTT (or its run-script hooks) reliably, including after long idle.
+- [ ] TODO: Home Assistant side: confirm the Denon RS-232 integration works with model AVR-2308CI and supports setting an exact volume (not just steps). Test without hardware against a fake receiver on a virtual serial port.
+- [ ] TODO: automations: power on + select input on play, standby after a timeout only if still on our input, AirPlay volume mapped to a capped Denon range.
+- [ ] TODO: decide the end-to-end design and what lives in the repo (configs, automations, test harness).
+
+## 0.5 Free checks before buying (run in parallel with stage 0)
+
+- [ ] Look inside the amp (unplugged): top cover + right side panel off. Confirm CX901 is a 10-pin 2.0 mm header, check clearance for a plug, note which way pin 1 faces. Do the pin-5 ground continuity check while there.
+- [ ] Find a USB DAC with optical out (basement). Plug it into the Proxmox host, run `aplay -l`; if it shows up, plan A audio is confirmed. It must also have analog outputs: confirmed that Zone 2 cannot play optical/coax sources (AVR-888 owner's manual), so Zone 2 needs the DAC's analog out into an analog input (e.g. CD). See docs/research/prior_art_serial.md.
+- [ ] Re-trace which of CX901 pins 3/4 is TX vs RX (optional; the listening test also answers it).
+- Note: the serial parts are cheap and AliExpress is slow, so ordering them now, in parallel with research, is reasonable. The research gate mostly affects the software and the DAC choice.
+
+## 1. Buy
+
+- [ ] **CX901 plug**: JST PH, 2.0 mm pitch, 10-pin female housing (PHR-10) with pre-crimped wires, 24–28 AWG. Half confirmed (Denon "10P CON.BASE(KR-PH)" = PH/KR-compatible header). Pending: validate AliExpress link.
+  - Check the listing says 2.0 mm (not JST XH 2.5 mm or ZH 1.5 mm).
+- [ ] **USB adapter**: buy by criteria, not model (availability varies). Candidate: DTECH 3 ft FTDI USB-TTL cable, 5V 6-pin, FT232RL, [amazon.ca B08G1LCSNT](https://www.amazon.ca/dp/B08G1LCSNT): listing states 5V logic-level UART signals; 0.1" 6-pin socket (FTDI TTL-232R-5V layout). Backup: DSD TECH SH-U09C ([B07BBPX8B8](https://www.amazon.ca/dp/B07BBPX8B8)), jumper to 5V.
+  - Must: FTDI chip (FT232R / FT232RL / FT232RNL), and **signal (TTL) level 5V**: fixed 5V, or a jumper/switch set to 5V. The listing must say the TTL/logic level is 5V; "VCC 5V" alone means nothing (e.g. DSD TECH SH-U09G is 3.3V TTL with a 5V VCC wire: no).
+  - Prefer: cable form with flying leads or a 0.1" socket, so it splices easily to the PH pigtail.
+  - Examples that fit: FTDI's own TTL-232R-5V cable; DSD TECH SH-U09C / SH-U09C2 (jumper to 5V); SH-U09C5 works but is a dongle with no cable.
+  - Not an RS-232/DB-9 adapter. Avoid 3.3V-only (CP2102/CH340) boards.
+  - Never connect the adapter's own 5V/VCC wire.
+  - Usual FTDI colours (check the label): black GND → CX901 ground; orange TXD → amp RX (via 1 kΩ while hunting); yellow RXD → amp TX; red VCC, brown CTS, green RTS → unused.
+- [ ] Small extras: 1 kΩ resistor (series on adapter TX during pin hunting), fine test hooks, multimeter.
+
+## 2. Research (while waiting for parts)
+
+- [ ] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1). Path: IC105 pin 31/32 → JV20/JV21 jumpers → series resistors (R162–R165 group) → CX901 pins 3/4.
+  - Fallback if the drawing is ambiguous: the live listening test in stage 4 identifies TX for sure.
+- [ ] Wait for parts.
+
+## 3. Case open (amp unplugged)
+
+- [ ] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
+- [ ] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
+- [ ] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
+- [ ] Ground: continuity from each candidate pin to the chassis, starting with pin 5. Also confirm pins 3 and 4 do NOT beep to ground.
+- [ ] TODO: plan for finding VCC/5V among the other pins.
+
+## 4. Live test and install
+
+- [ ] TODO: listening test at 9600 baud (find TX), then send `PW?` through 1 kΩ (find RX).
+  - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
+  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3 or 4. Turn the volume knob, watch for `MV…`.
+- [ ] TODO: permanent cable routing and reassembly.
+- [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
+
+## Reference
+
+| Item | Detail | Where |
+| --- | --- | --- |
+| Board | 1U-3857-1 MAIN CPU UNIT (888 assembly 1U-3857I), single-sided, lies flat behind heatsink | Manual p.93–94, p.14 Picture A/I |
+| Processor | IC105 M30879FLBFP, part 00D GEN 8610 (same on 2308CI) | p.58, p.118/121 |
+| Serial pins | 31 = TXD1, 32 = RXD1; 41/42 = programming mode, leave alone | p.58 |
+| Logic level | 5V (CPU VCC +5V; HIN202 on 2308CI runs at 5V) | p.58, p.68 |
+| Header | CX901, 10P CON.BASE(KR-PH) = JST PH 2.0 mm (likely B10B-PH-K, top entry) | p.120/123 |
+| Jumpers | JV20/JV21 carry the serial lines toward CX901 | p.93 |
+| Protocol | Denon AVR control protocol v5.4.0 (AVR-888), 9600 8N1, CR-terminated | [ManualOwl](https://www.manualowl.com/m/Denon/AVR-888/Manual/170519?page=1) |
+
+Manual: [docs/reference/](docs/reference/) (Denon AVR-2308CI/AVR-888/AVR-2308/AVC-2308 service manual, Ver. 4). Page numbers above are the manual's printed page numbers. Annotated drawings: [docs/images/](docs/images/).

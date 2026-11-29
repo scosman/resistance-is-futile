@@ -1,0 +1,65 @@
+# How we got here: findings
+
+The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-888 over optical, with Home Assistant turning the amp on/off and mapping AirPlay volume to the amp. Exact volume and power control need RS-232, which led to the CX901 mod. Plan and checklist: [../PLAN.md](../PLAN.md).
+
+## Audio path
+
+- AirPlay 2 from the iPhone Music app has historically been AAC 256, not lossless. shairport-sync 5.6 added 48 kHz ALAC reception; check its logs to see what actually arrives.
+- Hi-res is not possible over AirPlay. A lossless alternative (Apple TV 4K plus a fake CEC receiver translating volume to serial) is parked as a later option.
+
+## Amp control
+
+- IR only gives relative volume steps with no feedback. RS-232 gives exact volume (half-dB steps), power, input and live state.
+- Home Assistant has a built-in Denon RS-232 integration (since 2026.5) using the `denon-rs232` library. The 888 isn't listed by name; its twin AVR-2308CI (`AVR_2308CI`) is. The library sets absolute volume in dB (-80.0 to +18.0, 0.5 dB steps).
+
+## From the service manual and research
+
+1. The 888 has no RS-232 port (rear panel checked), but it shares a service manual with the AVR-2308CI, and Denon published an RS-232 protocol doc for the AVR-888.
+2. Main processor IC105 has serial pins 31 (TXD1) and 32 (RXD1) labelled "RS232C". The 2308CI adds only a level converter (IC104 HIN202), the DB-9 (JK101), a power switch (TR103/104) and capacitors; the 888 omits exactly those (parts lists p.118–123).
+3. The 888 uses the same pre-programmed processor part (00D GEN 8610) as the 2308CI and the European 2308, so the serial-control firmware is present.
+4. The board is single-sided: the top-side drawing (p.93) is the underside copper seen through the board, and "JV" parts are wire jumpers on top.
+5. CX901, a 10-pin "CON.BASE(KR-PH)" header (JST PH 2.0 mm), sits at the board edge near the processor. Likely a factory programming header: this processor family (Renesas M32C/87) programs over the same UART1 pins. Not confirmed by any source. Denon documents flash-writing jigs on sibling models (e.g. AVR-1910, 8-pin cable), not on this one.
+6. Traced: processor pins 31/32 → JV20/JV21 → series resistors → CX901 pins 3 and 4.
+7. Pin 5 joins a board-wide copper fill that also forms the shared side of the processor's decoupling capacitors (C149–C154), so it is most likely ground.
+8. The board lies flat behind the heatsink on the right-hand side (seen from the front). CX901 is visible in the manual's Picture A (p.14) from the side, behind the PWB holder; the side panel comes off.
+9. Logic is 5V: processor VCC is marked +5V, the 2308CI's HIN202 runs at 5V, and the board has 5V regulators (PQ050DNA1ZPH) but no 3.3V one.
+10. "KR-PH": JST's KR (IDC) and PH (crimp) 2.0 mm plugs share the same B*B-PH-K headers. Denon part 205 0375 000 is "10P CON.BASE(KR-PH)" across many models. The CX901 footprint (21.9 × 4.5 mm) matches B10B-PH-K, vertical. Mating plug: PHR-10 + SPH-002T-P0.5S.
+
+## Corrections along the way
+
+- Assumed the 888 had an RS-232 port (wrong; rear panel shows none).
+- First pin-31/32 diagram was off by one pad (fixed in `images/ic105_annotated.png`).
+- Thought pin 5 was the 5V pull-up rail; copper evidence now points to ground. The meter decides.
+- Initially thought the main CPU board sat under the back-panel boards; manual photos show it behind the heatsink.
+
+## Remaining risk
+
+The firmware could use a model-select input to disable serial on the 888. The AVR-888 protocol doc argues against this; the listening test settles it.
+
+## Images
+
+| File | Shows |
+| --- | --- |
+| `images/ic105_annotated.png` | Processor IC105 (foil side, p.94) with pins 1, 31, 32, 41, 42 marked |
+| `images/ic104_annotated.png` | Empty IC104 (HIN202) footprint with pin numbers |
+| `images/cx901_context.png` | CX901 header on the component side (p.93) |
+| `images/side_top.png`, `images/side_bottom.png` | Whole main CPU board, both sides, key parts marked |
+| `images/top_cx901_area.png`, `images/pictureI_cx901.png` | Approximate CX901 location in the manual's photos |
+| `images/jk101.png` | JK101 DB-9 footprint (unpopulated on the 888) |
+| `images/user/cx901_photo_circled.png` | **Best shot of CX901**: manual top-view photo, header circled, jumpers approaching it |
+| `images/user/picture_a_side_view.png` | Manual Picture A (p.14): board from the side, confirms identity, orientation and side-panel access |
+| `images/user/cx901_underside_serial_pads.png` | Underside: the two serial pads (red) feeding the resistors toward CX901 |
+| `images/user/jv20_jv21_12mm5.png`, `images/user/jv21_left_end.png` | JV20/JV21 jumper markings (12.5 mm wire jumpers) |
+| `images/user/r331_r334_array.png` | R331–R334 group sharing the big copper fill |
+| `images/user/c149_c154_decoupling.png` | Decoupling capacitors whose shared side joins the fill (pin 5 = likely ground) |
+| `images/user/avr888_rear_panel.png` | AVR-888 rear panel: no RS-232 port |
+
+## Sources
+
+- [Denon AVR-888 serial protocol (ManualOwl)](https://www.manualowl.com/m/Denon/AVR-888/Manual/170519?page=1)
+- [Home Assistant: Denon RS-232](https://www.home-assistant.io/integrations/denon_rs232/)
+- [denon-rs232 on PyPI](https://pypi.org/project/denon-rs232/)
+- [Crestron Denon AVR-xx08/888 driver](https://applicationmarket.crestron.com/content/Help/Denon/denon_avr-xx08_help.pdf)
+- [shairport-sync](https://github.com/mikebrady/shairport-sync)
+- [JST PH datasheet](https://www.jst-mfg.com/product/pdf/eng/ePH.pdf), [JST KR datasheet](https://www.mouser.lt/datasheet/3/1070/1/eKR.pdf)
+- [Denon AVR-1910 service bulletin (writing jig)](https://manualmachine.com/denon/avr1910/199930-service-bulletin/)
