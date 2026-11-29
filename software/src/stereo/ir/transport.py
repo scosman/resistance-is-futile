@@ -1,6 +1,6 @@
 """IR transports: the `IrTransport` protocol and the ESPHome native-API implementation.
 
-The ESP32 runs a `send_raw` user action (esphome/stereo-ir.yaml) that plays raw timings with
+The ESP32 runs a `send_raw` user action (esphome/stereo-ir-thin.yaml) that plays raw timings with
 `non_blocking: false` and answers through `api.respond`, so an awaited call returns once the
 last timing (including the trailing idle gap) has been played.
 """
@@ -165,7 +165,7 @@ class EsphomeTransport:
         service = next((s for s in services if s.name == SEND_RAW_ACTION), None)
         problem = _send_raw_problem(service)
         if problem is not None:
-            log.error(f"{problem}: flash esphome/stereo-ir.yaml", extra={"device": self._name})
+            log.error(f"{problem}: flash esphome/stereo-ir-thin.yaml", extra={"device": self._name})
             return
         log.info("IR transmitter connected", extra={"device": self._name})
         self._set_service(service)

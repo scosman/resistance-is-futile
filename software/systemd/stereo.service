@@ -1,0 +1,25 @@
+# Installed by install.sh, which fills in the @...@ placeholders. Edit this file, not the
+# copy in /etc/systemd/system, and re-run install.sh.
+[Unit]
+Description=stereo: AirPlay receivers and Denon IR control
+After=network-online.target nqptp.service avahi-daemon.service
+Wants=network-online.target avahi-daemon.service
+Requires=nqptp.service
+
+[Service]
+User=stereo
+Group=stereo
+SupplementaryGroups=audio
+WorkingDirectory=@SOFTWARE_DIR@
+# Runs as root (+) so the service user only ever reads the venv, and picks up dependency changes
+# after `git pull`. If it fails (-), the service still starts on the current venv.
+ExecStartPre=-+/usr/bin/env UV_CACHE_DIR=/var/cache/stereo-uv UV_PYTHON_INSTALL_DIR=@PYTHON_DIR@ \
+  @UV@ sync --frozen --no-dev
+ExecStart=@UV@ run --frozen --no-sync --no-cache stereo run
+StateDirectory=stereo
+RuntimeDirectory=stereo
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
