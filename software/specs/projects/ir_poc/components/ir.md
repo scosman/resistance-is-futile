@@ -1,5 +1,5 @@
 ---
-status: draft
+status: complete
 ---
 
 # Component: IR (codec, code table, transport, fakes, firmware)
