@@ -158,14 +158,14 @@ TOML, validated by pydantic. `config/option1.toml` and `config/option2.toml` eac
 # common.toml
 [amp]
 driver = "ir"
-settle_s = 4.0                 # wait after standby → on before other commands; measure
+settle_s = 7.0                 # wait after standby → on; bench measured ~6 s, refine in live tests
 power_on_level = "last"        # documents the amp setting this design assumes
 
 [amp.zones.main]
 step = 1                       # half-dB per press (0.5 dB)
 min_db = -60.0                 # AirPlay -30 (and mute) maps here
 cap_db = -20.0                 # AirPlay 0 maps here; nothing ever exceeds it
-anchor = "preset"              # "preset" | "floor" (bench test decides)
+anchor = "preset"              # "preset" | "floor"; bench: presets work
 presets_db = [-20.0, -40.0]    # usable anchors; 0 dB deliberately excluded
 floor_db = -80.5               # level after stepping down past the bottom ("---"), bench test
 range_presses = 200            # presses guaranteed to reach the floor from the top
@@ -175,8 +175,8 @@ airplay_input = "dvd"          # input the main zone uses for AirPlay (Option 2:
 step = 2
 min_db = -60.0
 cap_db = -25.0
-anchor = "floor"
-presets_db = []
+anchor = "preset"             # bench: Zone 2 presets work
+presets_db = [-20.0, -40.0]
 floor_db = -70.0
 range_presses = 100
 airplay_input = "cd"
@@ -309,7 +309,7 @@ Details, including the anchor rules, in [controller.md](components/controller.md
 4. **Cancel latency vs efficiency.** A transmit can't be stopped once it starts. Chunks of 4 presses (about 2 s at a 300 ms gap) bound how long a stale target keeps moving. Tunable.
 5. **shairport event quirks.** Volume can arrive before `active_start`; the first volume after a process restart is `default_airplay_volume`; AP2 pause starts shairport's own timeout. Handled by: desired state accepting volume any time, writing `default_airplay_volume` from saved state, and `stereo` owning standby with `active_state_timeout = 20` ([receivers.md](components/receivers.md)).
 6. **Two zones, one IR transmitter.** One reconciler task owns the transmitter. It alternates chunks between zones that need work, so a long Zone 2 repair can't starve a main-zone volume change for more than one chunk.
-7. **Amp power semantics.** The design uses per-zone ON/OFF codes (02-121/122, 02-123/124), not POWER ON/OFF. Assumption: a zone ON from standby wakes the amp with only that zone on, and turning off the last zone returns it to standby (Denon behaviour; added to the bench test). POWER OFF (02-226) is used only by `stereo ir send` and as a "make sure everything is off" step at the end of the nightly reset.
+7. **Amp power semantics.** The design uses per-zone ON/OFF codes (02-121/122, 02-123/124), not POWER ON/OFF. Confirmed on the bench: a zone ON from standby wakes the amp with only that zone on, turning off the last zone returns it to standby, and zones switch independently. POWER OFF (02-226) is used only by `stereo ir send` and as a "make sure everything is off" step at the end of the nightly reset.
 
 ## Error handling
 
