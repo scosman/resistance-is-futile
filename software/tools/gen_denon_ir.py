@@ -51,10 +51,10 @@ def denon_k(dev, sub, func):
 
 # (button name, protocol, code)
 BUTTONS = [
-    ("Test Master Preset 1 (0 dB) 12-131", "denon", (12, 131)),
+    # ("Test Master Preset 1 (0 dB) 12-131", "denon", (12, 131)),  (trimmed: S2 RAM; re-enable if needed)
     ("Test Master Preset 2 (-20 dB) 12-133", "denon", (12, 133)),
     ("Test Master Preset 3 (-40 dB) 12-134", "denon", (12, 134)),
-    ("Test Zone 2 Preset 1 (0 dB) 12-135", "denon", (12, 135)),
+    # ("Test Zone 2 Preset 1 (0 dB) 12-135", "denon", (12, 135)),  (trimmed: S2 RAM; re-enable if needed)
     ("Test Zone 2 Preset 2 (-20 dB) 12-136", "denon", (12, 136)),
     ("Test Zone 2 Preset 3 (-40 dB) 12-137", "denon", (12, 137)),
     ("Test Zone 2 Vol Up 12-141", "denon", (12, 141)),
@@ -63,14 +63,14 @@ BUTTONS = [
     ("Test Master Vol Down x1 02-242", "denon", (2, 242)),
     ("Test Main Zone On 02-121", "denon", (2, 121)),
     ("Test Main Zone Off 02-122", "denon", (2, 122)),
-    ("Test Input CD 02-196", "denon", (2, 196)),
-    ("Test Zone 2 Source CD 12-144", "denon", (12, 144)),
-    ("Test K Master Preset 1 (0 dB) 4.1.372", "denon_k", (4, 1, 372)),
-    ("Test K Master Preset 2 (-20 dB) 4.1.373", "denon_k", (4, 1, 373)),
-    ("Test K Master Preset 3 (-40 dB) 4.1.374", "denon_k", (4, 1, 374)),
-    ("Test K Quick Select 1 4.1.292", "denon_k", (4, 1, 292)),
-    ("Test K Quick Select 2 4.1.293", "denon_k", (4, 1, 293)),
-    ("Test K Quick Select 3 4.1.294", "denon_k", (4, 1, 294)),
+    # ("Test Input CD 02-196", "denon", (2, 196)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test Zone 2 Source CD 12-144", "denon", (12, 144)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Master Preset 1 (0 dB) 4.1.372", "denon_k", (4, 1, 372)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Master Preset 2 (-20 dB) 4.1.373", "denon_k", (4, 1, 373)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Master Preset 3 (-40 dB) 4.1.374", "denon_k", (4, 1, 374)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Quick Select 1 4.1.292", "denon_k", (4, 1, 292)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Quick Select 2 4.1.293", "denon_k", (4, 1, 293)),  (trimmed: S2 RAM; re-enable if needed)
+    # ("Test K Quick Select 3 4.1.294", "denon_k", (4, 1, 294)),  (trimmed: S2 RAM; re-enable if needed)
 ]
 
 
