@@ -16,6 +16,15 @@ AIRPLAY_MAX_DB = 0.0
 AIRPLAY_MUTE_DB = -144.0
 
 
+def valid_airplay_db(db: float | None) -> bool:
+    """A receiver volume the policy may act on: finite, and mute or within [-30, 0]."""
+    return (
+        db is not None
+        and math.isfinite(db)
+        and (db == AIRPLAY_MUTE_DB or AIRPLAY_MIN_DB <= db <= AIRPLAY_MAX_DB)
+    )
+
+
 class VolumeCurve:
     def __init__(self, min_level: Level, cap_level: Level, step: int) -> None:
         if step <= 0 or cap_level <= min_level:

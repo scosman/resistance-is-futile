@@ -10,7 +10,7 @@ from amp.rig import MAIN, ZONE2, make_config, truth
 
 from stereo.amp.model import LevelRange, ZoneDesired, ZoneState
 from stereo.config import validate_config
-from stereo.control.controller import valid_airplay_db
+from stereo.control.curve import valid_airplay_db
 from stereo.control.store import SavedState
 from stereo.events import HaCommand, TimerEvent
 from stereo.ir.fake import FakeZoneState

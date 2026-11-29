@@ -22,7 +22,6 @@ believed, so maintenance (Fix) has a level to return to.
 
 import asyncio
 import logging
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -31,7 +30,7 @@ from stereo.amp.model import AmpState, Level, ZoneDesired, ZoneId
 from stereo.amp.reconciler import AmpReconciler, FixJob, Job, JobOutcome, NightlyJob, RepairJob
 from stereo.clock import Clock
 from stereo.config import Config
-from stereo.control.curve import AIRPLAY_MAX_DB, AIRPLAY_MIN_DB, AIRPLAY_MUTE_DB, VolumeCurve
+from stereo.control.curve import VolumeCurve, valid_airplay_db
 from stereo.control.scheduler import Timers, next_daily
 from stereo.control.store import SavedState, StateStore
 from stereo.events import Event, HaCommand, ReceiverEvent, TimerEvent
@@ -76,14 +75,6 @@ class ControllerStatus:
 
 def _standby(zone: ZoneId) -> tuple[str, ZoneId]:
     return ("standby", zone)
-
-
-def valid_airplay_db(db: float | None) -> bool:
-    return (
-        db is not None
-        and math.isfinite(db)
-        and (db == AIRPLAY_MUTE_DB or AIRPLAY_MIN_DB <= db <= AIRPLAY_MAX_DB)
-    )
 
 
 class Controller:
