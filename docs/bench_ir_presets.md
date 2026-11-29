@@ -32,6 +32,7 @@ Set Volume Limit to OFF for both zones for tests 2 to 4 and 6 to 8.
 8. **Floor.** Main zone: set −70 dB, then press `Test Master Vol Down x1 02-242` one at a time. Count presses until the level stops changing. Note the last value: does it show `---` below −80 dB, or stop at −80? Zone 2: set −60 dB and do the same with `12-142`. Does it reach `---` below −70?
 9. **Quick Select.** Warning: Quick Select recalls the stored input, input mode, surround mode, room EQ and volume, not just volume. First note what each one has stored (defaults: DVD, TV/CBL, VCR at −40 dB). From a different volume, press `Test K Quick Select 1 4.1.292`, then 2 (`.293`) and 3 (`.294`). Note whether the volume and input jump to the stored values.
 10. **Power On Level (optional).** Set main Power On Level to −40 dB. Zone 2 on, main off (`02-122`), change nothing else, then `Test Main Zone On 02-121`. Does the main zone come back at −40 dB or at its last level?
+11. **Zone power from standby.** Put the amp in standby (`DenonOnOffIrBlaster` off). Press `Test Main Zone On 02-121`: does the amp wake with only the main zone on? Press `Test Main Zone Off 02-122`: does it go back to standby? Repeat with `DenonZone2OnIrBlaster` / `DenonZone2OffIrBlaster`. Then with both zones on, turn main off: Zone 2 should keep playing. Note roughly how many seconds after waking the amp accepts a volume press (settle time).
 
 ## Results
 
@@ -53,5 +54,6 @@ Set Volume Limit to OFF for both zones for tests 2 to 4 and 6 to 8.
 | 8 | Zone 2 floor (12-142) | | presses from −60: ___; `---`? |
 | 9 | 4.1.292 / 293 / 294 | | |
 | 10 | Power On Level on 02-121 | | |
+| 11 | Zone on/off from standby | | wakes zone only? last zone off → standby? settle ___ s |
 
-When done, remove the "Test …" buttons from `esphome/stereo-ir.yaml` and reflash.
+Leave the "Test …" buttons in place for now; they are removed in the project's Final decisions phase.
