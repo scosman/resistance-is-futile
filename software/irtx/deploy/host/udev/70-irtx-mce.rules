@@ -1,0 +1,4 @@
+# Philips eHome MCE transceiver OVU4003/00 (USB 0471:0815, driver mceusb): stable /dev/lirc-mce.
+# MODE 0666: the stereo LXC is unprivileged, so its root maps to an unprivileged host uid and
+# cannot open a root-only node. This host has no other local users.
+SUBSYSTEM=="lirc", KERNEL=="lirc[0-9]*", ATTRS{idVendor}=="0471", ATTRS{idProduct}=="0815", SYMLINK+="lirc-mce", MODE="0666"
