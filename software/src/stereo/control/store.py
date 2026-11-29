@@ -226,14 +226,8 @@ class StateStore:
             return
         self._last_write = self._clock.monotonic()
         text = to_json(state, self._clock.now())
-        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with tmp.open("w") as f:
-                f.write(text)
-                f.flush()
-                os.fsync(f.fileno())
-            tmp.replace(self.path)
+            write_atomic(self.path, text)
         except OSError as e:
             # Losing persistence isn't a safety problem (the next repair re-anchors), so the
             # service carries on; the next change tries again.
@@ -242,3 +236,14 @@ class StateStore:
         self._written = state
         if self._mirror is not None:
             self._mirror.publish(text)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Temp file in the same directory, fsync, rename: a reader sees the old or the new file."""
+    tmp = path.with_name(path.name + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tmp.open("w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)

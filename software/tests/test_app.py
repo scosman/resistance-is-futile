@@ -1,0 +1,262 @@
+"""End to end: the whole service in virtual time, with the fake IR transport and amp, real
+`fake_shairport.py` children, the fake MQTT broker and Home Assistant's REST API mocked."""
+
+import asyncio
+import contextlib
+import json
+import logging
+import sys
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from stereo.amp.model import ZoneId
+from stereo.app import App, Paths, serve
+from stereo.clock import FakeClock
+from stereo.config import Config, Secrets, validate_config
+from stereo.ha.mqtt import OFFLINE, ONLINE, STATE_TOPIC, STATUS_TOPIC, FakeBroker, FakeMqttClient
+from stereo.ha.rest import HaRest
+from stereo.ir.codes import CODES, Cmd
+from stereo.ir.fake import FakeDenonAmp
+
+MAIN, ZONE2 = ZoneId.MAIN, ZoneId.ZONE2
+FAKE_SHAIRPORT = Path(__file__).parent / "fake_shairport.py"
+
+
+def make_config(data: dict[str, Any], tmp: Path) -> Config:
+    binary = tmp / "shairport-sync"
+    binary.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE_SHAIRPORT}" "$@"\n')
+    binary.chmod(0o755)
+    data["ir"]["transport"] = "fake"
+    data["receivers"] = {"binary": str(binary)}
+    return validate_config(data, "e2e")
+
+
+class AppRig:
+    def __init__(self, cfg: Config, tmp: Path, broker: FakeBroker, plug: Any = None) -> None:
+        self.cfg = cfg
+        self.paths = Paths(tmp / "state", tmp / "run")
+        self.paths.run_dir.mkdir(parents=True, exist_ok=True)
+        self.clock = FakeClock()
+        self.broker = broker
+        self.ha_calls: list[tuple[str, Any]] = []
+        self.rest = HaRest(cfg.ha.url, "token", transport=httpx.MockTransport(self._ha))
+        self.app = App(
+            cfg,
+            Secrets(),
+            self.paths,
+            clock=self.clock,
+            mqtt=FakeMqttClient(broker),
+            plug=plug or self.rest,
+        )
+        self.task: asyncio.Task[Any] | None = None
+
+    def _ha(self, request: httpx.Request) -> httpx.Response:
+        self.ha_calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json=[])
+
+    def script(self, key: str, text: str) -> None:
+        (self.paths.run_dir / f"{key}.script").write_text(text)
+
+    def touch(self, name: str) -> None:
+        (self.paths.run_dir / name).touch()
+
+    def start(self, runner: Callable[[App], Any] = App.run) -> AppRig:
+        self.task = asyncio.create_task(runner(self.app))
+        return self
+
+    @property
+    def amp(self) -> FakeDenonAmp:
+        assert self.app.fake_amp is not None
+        return self.app.fake_amp
+
+    def retained(self, topic: str) -> str | None:
+        return self.broker.retained.get(topic)
+
+    async def until(self, predicate: Callable[[], bool], timeout_s: float = 10.0) -> None:
+        """Virtual time moves in small steps while real child processes do their part."""
+        async with asyncio.timeout(timeout_s):
+            while not predicate():
+                if self.task is not None and self.task.done():
+                    self.task.result()
+                    raise AssertionError("the app stopped")
+                await self.clock.advance(0.1)
+                await asyncio.sleep(0.002)
+
+    async def stop(self) -> Any:
+        self.app.stop()
+        assert self.task is not None
+        async with asyncio.timeout(10):
+            while not self.task.done():
+                await self.clock.advance(0.1)
+                await asyncio.sleep(0.002)
+        await self.rest.aclose()
+        return self.task.result()
+
+
+@pytest.fixture
+async def rigs() -> AsyncIterator[list[AppRig]]:
+    made: list[AppRig] = []
+    yield made
+    for rig in made:
+        if rig.task is not None and not rig.task.done():
+            rig.task.cancel()
+            with contextlib.suppress(BaseException):
+                await rig.task
+
+
+def zone_is(rig: AppRig, zone: ZoneId, *, on: bool, input: str, level: int) -> Callable[[], bool]:
+    def check() -> bool:
+        if rig.app.fake_amp is None:
+            return False
+        z = rig.amp.zones[zone]
+        return (z.on, z.input, z.level) == (on, input, level)
+
+    return check
+
+
+async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: list[AppRig]) -> None:
+    cfg = make_config(option1_data, tmp_path)
+    broker = FakeBroker()
+    broker.publish("stereo/cmd/record", "ON", retain=True)  # stale: must never fire
+    rig = AppRig(cfg, tmp_path / "first", broker)
+    rigs.append(rig)
+    rig.script(
+        "stereo",
+        "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nwait go_pause\nitem paus\nhold\n",
+    )
+    rig.script("outdoor", "item abeg\nhold\n")
+    rig.start()
+
+    # Nothing saved anywhere: state unknown, the AirPlay start anchors at -40 dB and steps to
+    # the curve level (AirPlay -15 dB = main -37.5 dB, Zone 2 11.5 dB below on its 1 dB grid).
+    await rig.until(zone_is(rig, MAIN, on=True, input="cd", level=-75))
+    await rig.until(zone_is(rig, ZONE2, on=True, input="cd", level=-98))
+    await rig.until(lambda: rig.retained("stereo/main/db") is not None)
+    assert rig.retained(STATUS_TOPIC) == ONLINE
+    assert rig.retained("homeassistant/switch/stereo/record_player/config") is not None
+    assert rig.retained("stereo/ir_connected") == "ON"
+    await rig.until(lambda: json.loads(rig.retained("stereo/main/db") or "{}").get("db") == -37.5)
+    assert rig.retained("stereo/main/on") == "ON"
+    assert rig.retained("stereo/target/stereo/playing") == "ON"
+    await rig.until(lambda: rig.retained("stereo/target/outdoor/playing") == "ON")
+    await rig.until(lambda: bool(rig.ha_calls))
+    assert rig.ha_calls == [("/api/services/switch/turn_on", {"entity_id": "switch.outdoor_amp"})]
+    assert rig.retained("stereo/record") == "OFF"
+
+    # Record Player from HA: phono on main, then back to AirPlay (still playing).
+    broker.publish("stereo/cmd/record", "ON")
+    await rig.until(zone_is(rig, MAIN, on=True, input="phono", level=-75))
+    assert rig.retained("stereo/record") == "ON"
+    broker.publish("stereo/cmd/record", "OFF")
+    await rig.until(zone_is(rig, MAIN, on=True, input="cd", level=-75))
+
+    # Pause: after the 5 min standby delay both zones are repaired and switched off.
+    rig.touch("go_pause")
+    await rig.until(lambda: rig.retained("stereo/target/stereo/playing") == "OFF")
+    await rig.clock.advance(cfg.schedule.standby_delay_s)
+    await rig.until(zone_is(rig, MAIN, on=False, input="cd", level=-75), timeout_s=30)
+    await rig.until(zone_is(rig, ZONE2, on=False, input="cd", level=-98), timeout_s=30)
+    await rig.until(lambda: rig.retained("stereo/main/on") == "OFF")
+
+    await rig.stop()
+    assert rig.retained(STATUS_TOPIC) == OFFLINE
+    saved = json.loads(rig.paths.state_file.read_text())
+    assert saved["amp"]["main"] == {
+        "on": False,
+        "input": "cd",
+        "level": [-75, -75],
+        "last_level": -75,
+    }
+    assert json.loads(broker.retained[STATE_TOPIC])["amp"] == saved["amp"]
+
+    # A rebuilt container (no state.json) seeds from the retained copy and sends nothing.
+    second = AppRig(cfg, tmp_path / "second", broker)
+    rigs.append(second)
+    second.start()
+    await second.until(lambda: second.app.fake_amp is not None)
+    await second.until(lambda: second.retained(STATUS_TOPIC) == ONLINE)
+    await second.clock.advance(5)
+    assert second.amp.zones[MAIN].level == -75
+    assert second.amp.received == []
+    await second.stop()
+
+
+async def test_stop_mid_chunk_saves_a_range_covering_the_chunk(
+    option1_data: dict[str, Any], tmp_path: Path, rigs: list[AppRig]
+) -> None:
+    cfg = make_config(option1_data, tmp_path)
+    rig = AppRig(cfg, tmp_path, FakeBroker())
+    rigs.append(rig)
+    rig.paths.state_dir.mkdir(parents=True)
+    zones = {
+        "main": {"on": True, "input": "cd", "level": [-75, -75], "last_level": -75},
+        "zone2": {"on": True, "input": "cd", "level": [-98, -98], "last_level": -98},
+    }
+    rig.paths.state_file.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "updated": "2026-11-29T21:03:11Z",
+                "amp": zones,
+                "targets": {"stereo": {"airplay_db": -15.0}},
+                "record_player": {"on": False, "since": None},
+                "last_nightly": None,
+            }
+        )
+    )
+    rig.script("stereo", "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nhold\n")
+    rig.start()
+    await rig.until(lambda: rig.retained("stereo/target/stereo/playing") == "ON")
+    rig.broker.publish("stereo/cmd/record_volume", "100")  # a long climb on main
+    up = CODES[Cmd.MAIN_VOL_UP]
+    await rig.until(lambda: any(r.code == up for r in rig.amp.received))
+
+    rig.app.stop()  # in real time only: the rest of the chunk stays on the air
+    assert rig.task is not None
+    async with asyncio.timeout(10):
+        await rig.task
+    await rig.rest.aclose()
+    lo, hi = json.loads(rig.paths.state_file.read_text())["amp"]["main"]["level"]
+    assert hi - lo == cfg.ir.chunk_presses * cfg.amp.zones["main"].step
+    assert lo <= rig.amp.zones[MAIN].level <= hi
+
+
+class BrokenPlug:
+    async def switch(self, entity_id: str, on: bool) -> None:
+        raise RuntimeError("a bug in the plug code")
+
+
+async def test_a_crashed_task_stops_the_service_loudly(
+    option1_data: dict[str, Any],
+    tmp_path: Path,
+    rigs: list[AppRig],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cfg = make_config(option1_data, tmp_path)
+    rig = AppRig(cfg, tmp_path, FakeBroker(), plug=BrokenPlug())
+    rigs.append(rig)
+    rig.script("outdoor", "item abeg\nhold\n")
+    with caplog.at_level(logging.ERROR, logger="stereo"):
+        rig.start(serve)
+        async with asyncio.timeout(10):
+            while not rig.task.done():  # type: ignore[union-attr]
+                await rig.clock.advance(0.1)
+                await asyncio.sleep(0.002)
+    assert rig.task is not None and rig.task.result() == 1
+    crash = next(r for r in caplog.records if r.getMessage() == "task crashed, stopping")
+    assert crash.task == "outdoor"  # type: ignore[attr-defined]
+    assert crash.exc_info is not None
+    await rig.rest.aclose()
+
+
+def test_paths() -> None:
+    root = Path("/repo/software")
+    assert Paths.for_mode(True, {}, root) == Paths(root / ".state", root / ".run")
+    assert Paths.for_mode(False, {}) == Paths(Path("/var/lib/stereo"), Path("/run/stereo"))
+    env = {"STATE_DIRECTORY": "/var/lib/stereo:/other", "RUNTIME_DIRECTORY": "/run/x"}
+    assert Paths.for_mode(False, env) == Paths(Path("/var/lib/stereo"), Path("/run/x"))
+    assert Paths(Path("/s"), Path("/r")).state_file == Path("/s/state.json")

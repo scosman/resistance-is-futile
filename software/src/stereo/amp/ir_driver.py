@@ -1,5 +1,6 @@
 """`IrAmpDriver`: the AVR-888 over IR, with the believed state updated from confirmed sends."""
 
+import asyncio
 import logging
 from collections.abc import Callable, Mapping
 
@@ -12,6 +13,11 @@ from stereo.ir.codes import CODES, DENON_TOP_DB, INPUTS, PRESET_CMDS, ZONE_CMDS,
 from stereo.ir.transport import IrSendUnknown, IrTransport
 
 log = logging.getLogger("stereo.amp")
+
+_OUTCOME_UNKNOWN = (IrSendUnknown, asyncio.CancelledError)
+"""Sends whose outcome is unknown. A cancelled send (service stop, another task's crash) is
+one: the ESP32 may already have the request and plays the whole chunk, so the believed state
+must cover it before the state is saved."""
 
 
 def zone_caps(cfg: AmpConfig) -> dict[ZoneId, ZoneCaps]:
@@ -51,7 +57,8 @@ def _fits(z: ZoneState, caps: ZoneCaps) -> bool:
 
 
 class IrAmpDriver:
-    """`IrSendUnknown` updates the state to cover every possible outcome, then re-raises.
+    """`IrSendUnknown` (or cancellation mid-send) updates the state to cover every possible
+    outcome, then re-raises.
     `IrNotConnected` means nothing was sent: the state is unchanged and the error re-raised, so
     the caller waits for the connection and tries the same unit again."""
 
@@ -98,7 +105,7 @@ class IrAmpDriver:
         waking = on and self._state.standby
         try:
             await self._send_cmd(zone, cmds.on if on else cmds.off)
-        except IrSendUnknown:
+        except _OUTCOME_UNKNOWN:
             self._update(self._woken(waking).with_zone(zone, on=None))
             raise
         self._update(self._woken(waking).with_zone(zone, on=on))
@@ -106,7 +113,7 @@ class IrAmpDriver:
     async def power_off(self) -> None:
         try:
             await self._send_cmd(None, Cmd.POWER_OFF)
-        except IrSendUnknown:
+        except _OUTCOME_UNKNOWN:
             state = self._state
             for zone, z in state.zones.items():
                 if z.on is not False:
@@ -124,7 +131,7 @@ class IrAmpDriver:
         self._require_on(zone)
         try:
             await self._send(zone, name, INPUTS[zone][name])
-        except IrSendUnknown:
+        except _OUTCOME_UNKNOWN:
             self._update(self._state.with_zone(zone, input=None))
             raise
         self._update(self._state.with_zone(zone, input=name))
@@ -143,7 +150,7 @@ class IrAmpDriver:
         cmds = ZONE_CMDS[zone]
         try:
             await self._send_cmd(zone, cmds.vol_up if presses > 0 else cmds.vol_down, abs(presses))
-        except IrSendUnknown:
+        except _OUTCOME_UNKNOWN:
             self._update_level(zone, level.spread(delta, caps.floor, caps.top))
             raise
         self._update_level(zone, level.shifted(delta, caps.floor, caps.top))
@@ -161,7 +168,7 @@ class IrAmpDriver:
             )
         try:
             await self._send_cmd(zone, PRESET_CMDS[zone][level])
-        except IrSendUnknown:
+        except _OUTCOME_UNKNOWN:
             self._update_level(zone, believed.including(level))
             raise
         self._update_level(zone, LevelRange.at(level))

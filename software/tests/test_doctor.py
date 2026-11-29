@@ -1,0 +1,120 @@
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from stereo import doctor
+from stereo.config import Config, validate_config
+from stereo.doctor import CheckResult, run_checks
+
+GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw", "HA_TOKEN": "t"}
+APLAY = "null\nhw:CARD=HD,DEV=0\n    X-Fi HD, analog\nhw:CARD=HD,DEV=1\nhw:CARD=OUTDOOR,DEV=0\n"
+AVAHI = (
+    "+;eth0;IPv4;Stereo;_airplay._tcp;local\n"
+    '=;eth0;IPv4;Stereo;_airplay._tcp;local;shairport-192-168-1-60-7000.local;192.168.1.60;7000;"x"\n'
+    '=;eth0;IPv4;Outdoor\\032Speakers;_airplay._tcp;local;h.local;192.168.1.60;7002;"x"\n'
+)
+
+
+class Runner:
+    """Scripted commands: exact argv → (code, output); anything else is 'not installed'."""
+
+    def __init__(self) -> None:
+        self.script: dict[str, tuple[int, str]] = {
+            "/usr/local/bin/shairport-sync -V": (0, "5.6.3-AirPlay2-smi11-OpenSSL-Avahi-ALSA\n"),
+            "nqptp -V": (0, "Version: 1.2.9. Shared Memory Interface Version: smi11.\n"),
+            "systemctl is-active --quiet nqptp": (0, ""),
+            "systemctl is-active --quiet avahi-daemon": (0, ""),
+            "systemctl is-active --quiet stereo": (0, ""),
+            "aplay -L": (0, APLAY),
+            "avahi-browse -rtp _airplay._tcp": (0, AVAHI),
+            "systemctl show --property=ActiveEnterTimestampMonotonic --value nqptp": (0, "100\n"),
+            "systemctl show --property=ActiveEnterTimestampMonotonic --value stereo": (0, "200\n"),
+        }
+
+    async def __call__(self, args: Sequence[str]) -> tuple[int, str]:
+        return self.script.get(" ".join(args), (127, f"{args[0]}: not found"))
+
+
+def ok_check(problem: str | None = None) -> Any:
+    async def check() -> str | None:
+        return problem
+
+    return check
+
+
+@pytest.fixture
+def cfg(option1_data: dict[str, Any]) -> Config:
+    return validate_config(option1_data, "option1")
+
+
+async def checks(cfg: Config, runner: Runner, env: dict[str, str] = GOOD_ENV, **kw: Any) -> dict:
+    network = {"check_ir": ok_check(), "check_mqtt": ok_check(), "check_ha": ok_check()} | kw
+    results = await run_checks(cfg, env, runner=runner, **network)
+    return {r.name: r for r in results}
+
+
+async def test_all_good(cfg: Config) -> None:
+    results = await checks(cfg, Runner())
+    assert {r.status for r in results.values()} == {"ok"}, results
+    assert len(results) == 10
+    lines, ok = doctor.report(list(results.values()))
+    assert ok and lines[0] == "ok    .env"
+
+
+async def test_failures_are_reported(cfg: Config) -> None:
+    runner = Runner()
+    runner.script["nqptp -V"] = (0, "Version: 1.2.4. Shared Memory Interface Version: smi10.\n")
+    runner.script["systemctl is-active --quiet avahi-daemon"] = (3, "")
+    runner.script["aplay -L"] = (0, "null\nhw:CARD=HD,DEV=0\n")
+    runner.script["avahi-browse -rtp _airplay._tcp"] = (0, AVAHI.splitlines()[1])
+    runner.script["systemctl show --property=ActiveEnterTimestampMonotonic --value nqptp"] = (
+        0,
+        "300\n",
+    )
+    del runner.script["/usr/local/bin/shairport-sync -V"]
+    results = await checks(
+        cfg, runner, env={"MQTT_USERNAME": "stereo"}, check_mqtt=ok_check("refused")
+    )
+    detail = {name: (r.status, r.detail) for name, r in results.items()}
+    assert detail[".env"] == ("fail", "missing MQTT_PASSWORD, HA_TOKEN")
+    assert detail["shairport-sync"] == ("fail", "not installed (run install.sh)")
+    assert detail["nqptp"][0] == "fail" and "needs 1.2.9, smi11" in detail["nqptp"][1]
+    assert detail["services"] == ("fail", "not active: avahi-daemon")
+    assert detail["audio outputs"] == ("fail", "not found: hw:CARD=OUTDOOR,DEV=0")
+    assert detail["MQTT login"] == ("fail", "refused")
+    assert detail["AirPlay advertising"] == ("fail", "not advertised: Outdoor Speakers:7002")
+    assert detail["NQPTP start order"][0] == "fail"
+    assert detail["ESP32 (send_raw)"] == ("ok", "")
+    lines, ok = doctor.report(list(results.values()))
+    assert not ok and "FAIL  MQTT login: refused" in lines
+
+
+async def test_service_checks_skipped_when_stereo_is_not_running(cfg: Config) -> None:
+    runner = Runner()
+    runner.script["systemctl is-active --quiet stereo"] = (3, "")
+    results = await checks(cfg, runner)
+    assert results["AirPlay advertising"] == CheckResult(
+        "AirPlay advertising", "skip", "stereo.service is not running"
+    )
+    assert doctor.report(list(results.values()))[1]
+
+
+def test_audio_path_b_needs_both_x_fi_outputs(option1_data: dict[str, Any]) -> None:
+    option1_data["targets"][0]["output"] = "stereo_both"
+    cfg = validate_config(option1_data, "b")
+    assert doctor.output_devices(cfg) == [
+        "hw:CARD=HD,DEV=1",
+        "hw:CARD=HD,DEV=0",
+        "hw:CARD=OUTDOOR,DEV=0",
+    ]
+
+
+def test_avahi_parsing_unescapes_names() -> None:
+    assert doctor.advertised(AVAHI) == {("Stereo", 7000), ("Outdoor Speakers", 7002)}
+
+
+async def test_run_command() -> None:
+    assert await doctor.run_command(["sh", "-c", "echo hi; exit 3"]) == (3, "hi\n")
+    assert (await doctor.run_command(["no-such-program-here"]))[0] == 127
+    assert (await doctor.run_command(["sleep", "5"], timeout_s=0.05))[0] == 124

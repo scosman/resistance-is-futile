@@ -5,8 +5,14 @@ description = "AirPlay 2 receivers and IR control for the Denon AVR-888 and the 
 requires-python = ">=3.14"
 dependencies = [
     "aioesphomeapi>=46.32",
+    "aiomqtt>=2.5.1",
+    "httpx>=0.29.0",
     "pydantic>=2.12",
+    "typer>=0.29.3",
 ]
+
+[project.scripts]
+stereo = "stereo.cli:app"
 
 [dependency-groups]
 dev = [
@@ -29,7 +35,6 @@ asyncio_default_fixture_loop_scope = "function"
 target-version = "py314"
 line-length = 100
 # Python only: ruff also formats code blocks in Markdown, which would rewrite the specs.
-# tools/ holds the bench-test generator, kept as is until `stereo ir` replaces it (Phase 6).
 include = ["src/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]

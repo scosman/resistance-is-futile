@@ -1,0 +1,261 @@
+"""`HaBridge`: the Home Assistant entities over MQTT discovery (controller.md, HA entities).
+
+One device "Stereo", available while `stereo/status` is `online`. State topics are published
+retained, only when they change and all of them after every (re)connect. Commands go to the
+Controller; a retained command (replayed by the broker on subscribe) is never acted on, so a
+stale command can't fire at startup.
+"""
+
+import json
+import logging
+import math
+from collections.abc import Callable
+from typing import Any
+
+from stereo.amp.model import ZoneId, ZoneState, level_to_db
+from stereo.config import Config
+from stereo.control.controller import ControllerStatus
+from stereo.events import HaCommand
+from stereo.ha.mqtt import OFFLINE, ONLINE, STATUS_TOPIC, MqttClient, MqttMessage
+
+log = logging.getLogger("stereo.ha")
+
+CMD_FIX = "stereo/cmd/fix"
+CMD_RECORD = "stereo/cmd/record"
+CMD_RECORD_VOLUME = "stereo/cmd/record_volume"
+RECORD_TOPIC = "stereo/record"
+RECORD_VOLUME_TOPIC = "stereo/main/pct"
+IR_CONNECTED_TOPIC = "stereo/ir_connected"
+ON, OFF = "ON", "OFF"
+UNKNOWN = "None"
+"""What HA's MQTT sensors and binary sensors read as "unknown"."""
+
+ZONE_NAMES = {ZoneId.MAIN: "Main", ZoneId.ZONE2: "Zone 2"}
+DEVICE = {"identifiers": ["stereo"], "name": "Stereo", "model": "AVR-888 over IR"}
+
+
+def zone_db_topic(zone: ZoneId) -> str:
+    return f"stereo/{zone}/db"
+
+
+def zone_on_topic(zone: ZoneId) -> str:
+    return f"stereo/{zone}/on"
+
+
+def zone_input_topic(zone: ZoneId) -> str:
+    return f"stereo/{zone}/input"
+
+
+def playing_topic(key: str) -> str:
+    return f"stereo/target/{key}/playing"
+
+
+def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
+    """Config topic → discovery payload, for every entity."""
+    entities: list[tuple[str, str, dict[str, Any]]] = [
+        (
+            "button",
+            "fix_volume",
+            {"name": "Fix stereo volume", "command_topic": CMD_FIX, "payload_press": "PRESS"},
+        ),
+        (
+            "switch",
+            "record_player",
+            {
+                "name": "Record Player",
+                "command_topic": CMD_RECORD,
+                "state_topic": RECORD_TOPIC,
+                "payload_on": ON,
+                "payload_off": OFF,
+            },
+        ),
+        (
+            "number",
+            "record_volume",
+            {
+                "name": "Record Volume",
+                "command_topic": CMD_RECORD_VOLUME,
+                "state_topic": RECORD_VOLUME_TOPIC,
+                "min": 0,
+                "max": 100,
+                "step": 1,
+                "mode": "slider",
+                "unit_of_measurement": "%",
+            },
+        ),
+    ]
+    for zone in ZoneId:
+        name = ZONE_NAMES[zone]
+        entities += [
+            (
+                "sensor",
+                f"{zone}_volume",
+                {
+                    "name": f"{name} volume",
+                    "state_topic": zone_db_topic(zone),
+                    "value_template": "{{ value_json.db }}",
+                    "json_attributes_topic": zone_db_topic(zone),
+                    "unit_of_measurement": "dB",
+                },
+            ),
+            (
+                "binary_sensor",
+                f"{zone}_power",
+                {
+                    "name": f"{name} power",
+                    "state_topic": zone_on_topic(zone),
+                    "device_class": "power",
+                    "payload_on": ON,
+                    "payload_off": OFF,
+                },
+            ),
+            (
+                "sensor",
+                f"{zone}_input",
+                {"name": f"{name} input", "state_topic": zone_input_topic(zone)},
+            ),
+        ]
+    for t in cfg.targets:
+        entities.append(
+            (
+                "binary_sensor",
+                f"{t.key}_playing",
+                {
+                    "name": f"{t.name} playing",
+                    "state_topic": playing_topic(t.key),
+                    "payload_on": ON,
+                    "payload_off": OFF,
+                },
+            )
+        )
+    entities.append(
+        (
+            "binary_sensor",
+            "ir_connected",
+            {
+                "name": "IR connected",
+                "state_topic": IR_CONNECTED_TOPIC,
+                "device_class": "connectivity",
+                "entity_category": "diagnostic",
+                "payload_on": ON,
+                "payload_off": OFF,
+            },
+        )
+    )
+    prefix = cfg.ha.discovery_prefix
+    return {
+        f"{prefix}/{component}/stereo/{object_id}/config": {
+            **payload,
+            "unique_id": f"stereo_{object_id}",
+            "availability_topic": STATUS_TOPIC,
+            "payload_available": ONLINE,
+            "payload_not_available": OFFLINE,
+            "device": DEVICE,
+        }
+        for component, object_id, payload in entities
+    }
+
+
+def state_payloads(
+    cfg: Config, status: ControllerStatus | None, ir_connected: bool
+) -> dict[str, str]:
+    """State topic → payload. Nothing but the IR link before the Controller's first status."""
+    states = {IR_CONNECTED_TOPIC: _on_off(ir_connected)}
+    if status is None:
+        return states
+    states[RECORD_TOPIC] = _on_off(status.record_on)
+    states[RECORD_VOLUME_TOPIC] = f"{status.record_volume_pct:.1f}"
+    for zone, z in status.amp.zones.items():
+        states[zone_db_topic(zone)] = _level_json(z)
+        states[zone_on_topic(zone)] = UNKNOWN if z.on is None else _on_off(z.on)
+        states[zone_input_topic(zone)] = z.input or UNKNOWN
+    for t in cfg.targets:
+        states[playing_topic(t.key)] = _on_off(status.playing.get(t.key, False))
+    return states
+
+
+def _on_off(value: bool) -> str:
+    return ON if value else OFF
+
+
+def _level_json(z: ZoneState) -> str:
+    """`db` only when the level is exact: a range is shown as unknown, not as a guess."""
+    lo, hi = level_to_db(z.level.lo), level_to_db(z.level.hi)
+    exact = z.level.exact
+    return json.dumps(
+        {"db": lo if exact else None, "exact": exact, "lo_db": lo, "hi_db": hi}, ensure_ascii=False
+    )
+
+
+def parse_command(message: MqttMessage) -> HaCommand | None:
+    """The command a message carries, or None (logged) if it is malformed."""
+    payload = message.payload.strip()
+    match message.topic:
+        case "stereo/cmd/fix":
+            return HaCommand("fix_volume")
+        case "stereo/cmd/record":
+            if payload.upper() in (ON, OFF):
+                return HaCommand("record_player", on=payload.upper() == ON)
+        case "stereo/cmd/record_volume":
+            try:
+                pct = float(payload)
+            except ValueError:
+                pct = math.nan
+            if math.isfinite(pct) and 0 <= pct <= 100:
+                return HaCommand("record_volume", pct=pct)
+    log.warning("bad HA command dropped", extra={"topic": message.topic, "payload": payload[:40]})
+    return None
+
+
+class HaBridge:
+    def __init__(self, cfg: Config, mqtt: MqttClient) -> None:
+        self._cfg = cfg
+        self._mqtt = mqtt
+        self._post: Callable[[HaCommand], None] | None = None
+        self._status: ControllerStatus | None = None
+        self._ir_connected = False
+        self._published: dict[str, str] = {}
+        """State payloads published on the current connection."""
+
+    def start(self) -> None:
+        for topic in (CMD_FIX, CMD_RECORD, CMD_RECORD_VOLUME):
+            self._mqtt.subscribe(topic, self._on_command)
+        self._mqtt.add_on_connect(self._on_connect)
+
+    def attach(self, post: Callable[[HaCommand], None]) -> None:
+        """Commands go to `post` from now on (the Controller exists once state is loaded)."""
+        self._post = post
+
+    def on_status(self, status: ControllerStatus) -> None:
+        self._status = status
+        self._publish_state()
+
+    def on_ir_connection(self, connected: bool) -> None:
+        self._ir_connected = connected
+        self._publish_state()
+
+    def _on_connect(self) -> None:
+        self._published.clear()
+        for topic, payload in discovery(self._cfg).items():
+            self._mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), retain=True)
+        self._publish_state()
+
+    def _publish_state(self) -> None:
+        if not self._mqtt.connected:
+            return  # everything is published on the next connect
+        for topic, payload in state_payloads(self._cfg, self._status, self._ir_connected).items():
+            if self._published.get(topic) != payload:
+                self._mqtt.publish(topic, payload, retain=True)
+                self._published[topic] = payload
+
+    def _on_command(self, message: MqttMessage) -> None:
+        if message.retain:
+            log.info("retained HA command ignored", extra={"topic": message.topic})
+            return
+        cmd = parse_command(message)
+        if cmd is None:
+            return
+        if self._post is None:
+            log.info("HA command before startup dropped", extra={"topic": message.topic})
+            return
+        self._post(cmd)

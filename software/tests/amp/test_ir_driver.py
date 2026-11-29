@@ -1,3 +1,4 @@
+import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -235,6 +236,19 @@ async def test_unknown_power_off_marks_zones_that_were_on(make_rig: MakeRig) -> 
     await fail(rig, rig.driver.power_off())
     assert rig.believed(MAIN).on is None
     assert rig.believed(ZONE2).on is False
+
+
+async def test_cancelled_mid_chunk_covers_the_whole_chunk(make_rig: MakeRig) -> None:
+    # Stopping the service cancels the send, but the transmitter plays the chunk it has.
+    rig = await driver_rig(make_rig, zones={MAIN: truth(on=True), ZONE2: truth()})
+    send = asyncio.create_task(rig.driver.step(MAIN, 4))
+    while not rig.amp.received:
+        await rig.clock.advance(0.05)
+    send.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await send
+    assert rig.believed(MAIN).level == LevelRange(-60, -56)
+    assert rig.amp.zones[MAIN].level == -59
 
 
 async def test_not_connected_changes_nothing(make_rig: MakeRig) -> None:
