@@ -80,7 +80,7 @@ class EsphomeTransport:
 `EsphomeTransport`:
 - `APIClient(host, 6053, None, noise_psk=noise_psk, expected_name=expected_name, client_info="stereo")`, wrapped in `ReconnectLogic(client=..., on_connect=..., on_disconnect=..., name=...)`.
 - `on_connect`: `list_entities_services()`, finds the `UserService` named `send_raw`, then marks itself connected. If the action is missing it logs an error ("flash esphome/stereo-ir.yaml") and stays disconnected.
-- `send`: if not connected, raises `IrNotConnected`. Otherwise `await cli.execute_service(svc, {"timings": list(timings), "carrier_hz": carrier_hz, "repeat": 1, "gap_us": 0}, return_response=False, timeout=timeout_s)`. `success=False` or a timeout raises `IrSendUnknown`; a connection error before the request is written raises `IrNotConnected`.
+- `send`: if not connected, raises `IrNotConnected`. Otherwise `await cli.execute_service(svc, {"timings": list(timings), "carrier_hz": carrier_hz, "repeat": 1, "gap_us": 0}, return_response=False, timeout=timeout_s + air_time)`, where `air_time = sum(abs(t) for t in timings) / 1e6` (the device replies only after the whole chunk has played). `success=False` or a timeout raises `IrSendUnknown`; a connection error before the request is written raises `IrNotConnected`.
 - One `asyncio.Lock` around `send`, so at most one request is in flight (the ESP32 serializes anyway; the lock keeps errors attributable).
 
 Several API clients can be connected at once (HA's ESPHome integration stays connected for the legacy switches; `stereo` is a second client). That is supported by ESPHome.

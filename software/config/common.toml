@@ -33,7 +33,7 @@ host = "192.168.1.229"
 expected_name = "stereo-ir"
 press_gap_ms = 300             # idle time after each press; IR timing test sets the real value
 chunk_presses = 4              # presses per transmit call; bounds cancel latency
-timeout_s = 5.0
+timeout_s = 5.0                # reply margin on top of each chunk's air time
 
 [record_player]
 input = "phono"

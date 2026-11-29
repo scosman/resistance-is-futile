@@ -224,7 +224,16 @@ async def test_send_payload(rig: Rig) -> None:
     }
     assert type(call["data"]["timings"]) is list
     assert call["return_response"] is False
-    assert call["timeout"] == 5.0
+    assert call["timeout"] == pytest.approx(5.0 + 44_880 / 1e6)
+
+
+async def test_send_timeout_covers_air_time(rig: Rig) -> None:
+    await rig.reconnect.connect()
+    press = [264, -792] * 15 + [-1_000_000]  # one press, then a 1000 ms gap
+    await rig.transport.send(press * 4, 38_000)
+    (call,) = rig.client.calls
+    air_time_s = 4 * (15 * (264 + 792) + 1_000_000) / 1e6
+    assert call["timeout"] == pytest.approx(5.0 + air_time_s)
 
 
 async def test_send_when_not_connected(rig: Rig) -> None:

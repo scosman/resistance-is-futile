@@ -133,14 +133,16 @@ class EsphomeTransport:
                 "repeat": 1,  # gaps between presses are inside the timings
                 "gap_us": 0,
             }
+            # The device replies only after the whole chunk has played (`non_blocking: false`).
+            timeout = self._timeout_s + sum(abs(t) for t in timings) / 1e6
             try:
                 response = await client.execute_service(
-                    service, payload, return_response=False, timeout=self._timeout_s
+                    service, payload, return_response=False, timeout=timeout
                 )
             except ConnectionNotEstablishedAPIError as err:
                 raise IrNotConnected(str(err)) from err
             except TimeoutError as err:
-                raise IrSendUnknown(f"no reply from {self._name} in {self._timeout_s} s") from err
+                raise IrSendUnknown(f"no reply from {self._name} in {timeout:.2f} s") from err
             except APIConnectionError as err:
                 # Only "not established" is known to fail before the request is written; any
                 # other connection error may come after, so the frame may have gone out.
