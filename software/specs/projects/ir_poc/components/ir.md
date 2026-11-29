@@ -151,6 +151,7 @@ remote_transmitter:
 - `stereo ir send <cmd|input> [--zone main|zone2] [--times N] [--transport esphome|fake]`: send named commands, e.g. `stereo ir send MAIN_PRESET_M40`.
 - `stereo ir test-volume --gap-ms 150 [--zone main] [--pattern up|down|reverse] [--count 20]`: from a preset (or floor) start point, plays the pattern at that gap and prints the expected end level for the user to compare with the display. `reverse` is (3 up, 1 down) × count/4.
 - `stereo ir decode <pronto|timings-file>`: prints decoded codes (debugging captures).
+- `stereo ir test-settle [--zone main] [--presses 20] [--interval-ms 500]` (P3): preset -40, zone off, wait 10 s, zone on, then `presses` single volume-up presses at `interval-ms` starting immediately. Prints the level for each possible count of ignored presses (e.g. "-35.0 dB = first 10 ignored = ~5 s settle"); the user reads the display and picks the match.
 
 All three refuse to run while `stereo.service` is active (`systemctl is-active`), unless `--force`, because they move the amp behind the tracked state. After a forced run, `stereo` should be told to re-anchor (Fix button).
 

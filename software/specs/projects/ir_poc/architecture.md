@@ -163,8 +163,8 @@ power_on_level = "last"        # documents the amp setting this design assumes
 
 [amp.zones.main]
 step = 1                       # half-dB per press (0.5 dB)
-min_db = -60.0                 # AirPlay -30 (and mute) maps here
-cap_db = -20.0                 # AirPlay 0 maps here; nothing ever exceeds it
+min_db = -67.5                 # "0%": AirPlay -30 (and mute) maps here
+cap_db = -7.5                  # "100%": AirPlay 0 maps here; nothing ever exceeds it. Old system's 100% was -9.5
 anchor = "preset"              # "preset" | "floor"; bench: presets work
 presets_db = [-20.0, -40.0]    # usable anchors; 0 dB deliberately excluded
 floor_db = -80.5               # level after stepping down past the bottom ("---"), bench test
@@ -173,8 +173,8 @@ airplay_input = "dvd"          # input the main zone uses for AirPlay (Option 2:
 
 [amp.zones.zone2]
 step = 2
-min_db = -60.0
-cap_db = -25.0
+min_db = -70.0                 # "0%" (Zone 2 bottom is -70)
+cap_db = -19.0                 # "100%"; old system's 100% was -21
 anchor = "preset"             # bench: Zone 2 presets work
 presets_db = [-20.0, -40.0]
 floor_db = -70.0
@@ -222,7 +222,7 @@ key = "stereo"
 name = "Stereo"
 kind = "denon"
 zones = ["main", "zone2"]
-zone2_offset_db = -6.0         # Zone 2 = main + offset (Option 1 only)
+zone2_offset_db = -11.5        # Zone 2 = main + offset (Option 1 only); -11.5 = the two caps' difference
 port = 7000
 device_id = "0x02A1B2C3D4E0"   # pinned so a rename isn't a new speaker
 output = "hw:CARD=HD,DEV=0"    # X-Fi analog out (DEV=1 is optical)

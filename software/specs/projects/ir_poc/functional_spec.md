@@ -80,6 +80,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 
 - **IR timing test**: `--test-volume-ir <gap_ms>`. From a preset start point, plays known patterns at that gap: all up, all down, and reversing (3 up, 1 down, repeated). Prints the expected end level; the user reads the amp's display and confirms. Used to find the fastest reliable gap.
 - **IR code test**: send any named code (e.g. "master preset -40", "zone 2 preset -20") to check which codes the AVR-888 accepts.
+- **Settle test (P3)**: `--test-settle`: preset the zone to -40 dB, zone off, wait, zone on, then send ~20 volume ups at a short fixed interval. The final level (read from the display) says how many registered, and so how long the amp ignores commands after power-on. Until then the settle delay stays at 7 s.
 
 ## Research (agentic, early, search is enough)
 
