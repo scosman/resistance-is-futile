@@ -1,5 +1,5 @@
 ---
-status: draft
+status: complete
 ---
 
 # Functional Spec: IR proof of concept
@@ -56,7 +56,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
   - Option 2: "Front Room" → main, "Kitchen Speakers" → Zone 2, independent.
   - Plus "Outdoor Speakers" → smart plug + software volume.
 - Volume curve and cap per zone (AirPlay 0..-30 dB mapped onto a Denon dB range, rounded to 0.5 dB, clamped to [floor, cap]).
-- Inputs per zone (main: the optical input; Zone 2: an analog input, e.g. CD). Record player input (Phono) and which zones it plays in (default: main only).
+- Inputs per zone (main: the optical input; Zone 2: an analog input, e.g. CD). Record player input (Phono), which zones it plays in (default: main only; Zone 2 may not support Phono, checked in manual validation), and auto-off time (default 4 h).
 - Audio path for Option 1 (one target → both zones), both supported: (A, default) both zones fed from the DAC's analog out, main zone selects the analog input too; (B, later phase) one receiver writes to both the optical and analog outputs via an ALSA multi device, main stays on optical.
 - Anchor method per zone: `preset` (IR volume presets, fast) or `floor` (step down past the bottom of the range, then up; slow but always works). Chosen from the bench test.
 - Network layout (A/B above), nightly reset time (default 04:00, can be disabled).
@@ -70,7 +70,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - **Standby with repair**: after the standby delay with no activity, while silent: anchor (per zone config), step back to the last volume (so the next session resumes at the same level and state is exact), select the AirPlay input, then power the zone(s) off. Resuming playback within the delay cancels standby.
 - **Fix stereo volume (HA button)**: re-anchor as above; realigns tracked state with the amp.
 - **Nightly reset**: at the configured time (default 04:00), if nothing is playing and the record player is off: power on, repair as in standby (anchor, step back, AirPlay input), power off. Catches drift and recovers state after an amp power loss. Skipped and retried next night if anything is active.
-- **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level (no change unless repair is needed). Volume then follows the Record Volume slider. Off → select the AirPlay input; if no AirPlay target is playing on that zone, run standby repair and power off. While on, the record player has no activity signal, so standby never triggers on its own.
+- **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level (no change unless repair is needed). Volume then follows the Record Volume slider. Off → select the AirPlay input; if no AirPlay target is playing on that zone, run standby repair and power off. While on, the record player has no activity signal, so normal standby doesn't apply; instead it auto-offs (as if switched off) after a configured time, default 4 h.
 - **Record Volume slider (HA)**: controls the main zone and shares its tracked state (same curve and cap as AirPlay, shown on the same scale). Works whether or not AirPlay is playing. If AirPlay starts while the record player is on, the AirPlay start wins: switch to the AirPlay input, the Record Player switch turns off, and AirPlay volume takes over. AirPlay's own saved volume is not changed by the slider (AirPlay is one-way).
 - **Outdoor**: smart plug on at active start, off after the standby delay; volume handled in software by the receiver.
 - **Recovery**: tracked state persisted to disk. On service restart, state is trusted if the amp hasn't been power-cycled; otherwise re-anchor before the next volume change. Restarts of shairport-sync, MQTT, HA or the ESP32 never cause a volume jump or an above-cap level. Retained MQTT state is not re-run as events.
@@ -96,7 +96,7 @@ Which volume preset codes the 888 accepts (main and Zone 2), how they interact w
 
 ## Manual validation (late phase, non-blocking)
 
-Fastest reliable IR gap; amp settle time after power on; whether "Last" survives the amp losing mains power; Home app / Siri "play on stereo"; Siri volume; outdoor plug; DAC outputs into the right inputs; record player switch and slider; received audio format (P3); X-Fi HD checklist from research.
+Fastest reliable IR gap; amp settle time after power on; whether "Last" survives the amp losing mains power; Home app / Siri "play on stereo"; Siri volume; outdoor plug; DAC outputs into the right inputs; record player switch, slider and auto-off; whether Zone 2 can play Phono; received audio format (P3); X-Fi HD checklist from research.
 
 ## Final decisions (last phase, after real testing)
 
