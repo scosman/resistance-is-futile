@@ -11,6 +11,9 @@ from enum import StrEnum
 from stereo.amp.model import Level, ZoneId
 from stereo.ir.codec import Code, Denon15
 
+DENON_TOP_DB = 18.0
+"""Highest level the AVR-888 displays, for both zones."""
+
 
 class Cmd(StrEnum):
     POWER_ON = "POWER_ON"

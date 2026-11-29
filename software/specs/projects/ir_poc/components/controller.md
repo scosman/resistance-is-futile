@@ -60,9 +60,11 @@ Linear in dB because AirPlay's slider is linear in its own dB ("set volume to 80
 class ZoneCaps:
     step: int                     # half-dB per press
     floor: Level; top: Level      # range ends (floor = level after stepping below the bottom)
+    cap: Level                    # nothing may ever take the zone above this
     presets: tuple[Level, ...]    # usable anchors (config presets_db)
     anchor: Literal["preset", "floor"]
     range_presses: int
+    inputs: frozenset[str]        # input names the zone accepts
 
 class IrAmpDriver(AmpDriver):
     def __init__(self, transport: IrTransport, cfg: AmpConfig, ir: IrConfig, clock: Clock,
@@ -115,21 +117,22 @@ Between zones, volume units alternate (round-robin), so one zone's long sequence
 With target `t` and believed range `[lo, hi]`:
 
 - **Exact (`lo == hi`):** `n = (t - lo) / step`, clipped to `±chunk_presses`, and for `n > 0` also clipped so `hi + n·step ≤ cap`. Send `step(z, n)`.
-- **Narrow (`hi - lo ≤ 6` half-dB, i.e. 3 dB) and playing:** step as if the level were `hi` (so the result is never louder than `t`). The standby repair re-anchors later. This avoids an audible anchor mid-song for a small uncertainty.
-- **Otherwise:** anchor first (below), then the next unit steps from the exact level.
+- **Partly known and playing (any width):** step as if the level were `hi` (so the real level never ends above `t`). Volume changes don't anchor a partly known range while playing (functional spec: anchors "never jump up" and run "only while silent"); the standby repair re-anchors later.
+- **Fully unknown (`[floor, top]`, state lost or amp power-cycled) and playing:** the normal anchor rule (below): a preset at or below `max(lo, min(SAFE, cap))` (the -40 dB preset, or nothing for a zone capped lower), falling back to the floor anchor when no preset qualifies or the zone is floor-method; then step to `t`. With the state unknown this is the quickest safe recovery and stays within safety invariant 2; stepping down from the top instead would leave the zone near the floor for the whole session, and a floor anchor takes minutes through silence. A volume change during a floor anchor doesn't abandon it.
+- **Inexact and silent:** anchor first (below), then the next unit steps from the exact level. A floor anchor in progress is abandoned when playback starts.
 
 ### Anchors
 
-- **preset:** candidates = zone presets `p ≤ max(lo, SAFE)` with `SAFE = -80` (-40 dB). Choose the highest candidate. Every possible actual level is either above it (so it is a drop) or below -40 dB (so the jump lands on a quiet level). The 0 dB preset is never a candidate: the defaults list only -20 and -40, and config validation rejects any preset above -20 dB. A preset above the zone's cap (e.g. -20 dB with Zone 2's -25 dB cap) stays usable: by the rule above it is only chosen when `lo` is already at or above it, so it is always a drop.
-- **floor:** step down `ceil((hi - floor) / step) + 2` presses in chunks; each confirmed chunk narrows `hi` toward `floor`. Done when `hi == floor`, at which point `lo == hi == floor`. Allowed while silent, or while playing when the range isn't narrow (then it's the only safe way back to exact) or when the user pressed Fix.
+- **preset:** candidates = zone presets `p ≤ max(lo, min(SAFE, cap))` with `SAFE = -80` (-40 dB). Choose the highest candidate (while silent). Every possible actual level is either above it (so it is a drop) or below the lower of -40 dB and the cap (so the jump lands on a quiet level that is never above the cap, even for a zone capped below -40 dB). `IrAmpDriver.preset` enforces the same ceiling. While playing (Fix only) the candidates are `p ≤ lo`, drops only; a preset zone below every preset falls back to the floor anchor (also a drop). The 0 dB preset is never a candidate: the defaults list only -20 and -40, and config validation rejects any preset above -20 dB. A preset above the zone's cap (e.g. -20 dB with Zone 2's -25 dB cap) stays usable: by the rule above it is only chosen when `lo` is already at or above it, so it is always a drop.
+- **floor:** step down `ceil((hi - floor) / step) + 2` presses in chunks; each confirmed chunk narrows `hi` toward `floor`. Done when `hi == floor`, at which point `lo == hi == floor`. Allowed while silent, and while playing only when the user pressed Fix.
 - If a zone's method is `preset` but no candidate exists, it falls back to `floor`.
 
 ### Jobs
 
 Jobs are small state machines run one unit at a time by the loop, so normal work (power-on, volume) can interleave and preempt them.
 
-- **RepairJob(zone, then_off=True)**, at standby: anchor (any method; the zone is silent), step to the zone's **last desired level** (the level the next session resumes at), select `airplay_input`, zone off. Preempted if the zone's desired becomes playing again (AirPlay resumed): the job is dropped, and whatever was confirmed so far stays in the range.
-- **FixJob(zones)** (HA button): for each zone that is on, anchor (Fix allows a floor anchor while playing), then the normal volume loop steps back to the desired level. Zones that are off are skipped (the nightly reset covers them).
+- **RepairJob(zone, then_off=True)**, at standby (`then_off=False`: the job reports done once restored, before the off; a zone desired off is still powered off by the normal path): power the zone on if it isn't, anchor (any method; the zone is silent), step to the zone's **desired level**, select the **desired input**, then, if `then_off` and the zone isn't desired on, zone off. Contract: while the repair runs, the zone's desired state holds what it restores (`on = False`, `input = airplay_input`, `level = last_level`, `playing = False`); the repair itself owns the power-on and the final off, and normal power-off waits until it is resolved. Preempted if `set_desired(..., playing=True)` arrives for the zone (AirPlay resumed, record player on): the job is dropped, and whatever was confirmed so far stays in the range. A repair requested for a zone that is playing is dropped at once. A repair requires a desired state (`request` raises otherwise).
+- **FixJob(zones)** (HA button): for each zone that is on, anchor immediately, even while playing (the user pressed the button; Fix is the only anchor allowed while playing: a preset only as a drop, otherwise the floor anchor, which is always a drop), then the normal volume loop steps back to the desired level. Zones that are off are skipped (the nightly reset covers them).
 - **NightlyJob(zones)**: zones on (`zone_power`), `wait_ready`, then a RepairJob per zone, then POWER_OFF as a final "everything off". Preempted like RepairJob.
 
 ## Controller (control/controller.py)
@@ -171,8 +174,9 @@ owner == "airplay:T":   on, input = zone.airplay_input,
                               = offset(main level, zone2_offset_db)  (Zone 2 in Option 1)
 owner == "record":      on, input = record_player.input, level = last_level[main]
                         (Record Volume pct → curve.from_pct → new last_level)
-owner is None:          on only while a repair is pending; else off.
-                        input/level = airplay_input / last_level (what the repair restores)
+owner is None:          off (also while a repair is pending: the repair powers the zone
+                        on and off itself), input/level = airplay_input / last_level
+                        (what the repair restores), playing = False
 ```
 
 Volume events update `T.airplay_db` (persisted) whether or not T is active; desired only changes while T owns the zone. So volume arriving before `active_start` is simply the starting level when it does start.
@@ -225,7 +229,7 @@ Command topics are subscribed non-retained, and any message with the retain flag
 Invariants, each enforced in code and covered by a test:
 
 1. **Cap:** no up-step is sent that could make `hi` exceed the zone cap (reconciler clip plus an assertion in `IrAmpDriver.step`). Covers curve bugs, offsets and record volume too.
-2. **Anchor never jumps loud:** an anchor's target is ≤ `max(lo, -40 dB)`.
+2. **Anchor never jumps loud:** an anchor's target is ≤ `max(lo, min(-40 dB, cap))`.
 3. **Curve bounds:** every desired level is in `[min_db, cap_db]` (pydantic validation of config, clamp in the curve).
 4. **Bad input is no change:** unparsable `pvol`, NaN or out-of-range values are dropped by the parser; the Controller never receives them.
 5. **Startup sends nothing:** the reconciler starts with desired = believed state, so a restart can't trigger a volume move.
@@ -243,7 +247,8 @@ Each runs in virtual time with the full stack down to `FakeDenonAmp`, and assert
 - Pause 5 min → repair (both anchor methods; preset and no-preset fake amps) → airplay input → off; resume at 4 min → nothing sent.
 - Option 1: both zones on together; Zone 2 follows main with the offset; standby repairs both.
 - Record player: on from standby; Record Volume moves main; off → input back, repair, off; auto-off after 4 h (virtual); AirPlay start preempts → input switches, switch state publishes off.
-- Fix while playing: narrow range → no anchor; unknown range → anchor then back.
-- Transmit failure mid-chunk → range widens → next adjustment anchors; never above cap.
+- Volume change while playing with a partly known range (e.g. after a failed chunk) → steps from `hi`, no anchor; the same while silent → anchor then back; a fully unknown range while playing → the -40 dB preset (floor anchor for a floor-method zone) then the target.
+- Fix while playing: preset as a drop then back; below every preset → floor anchor then back; floor method → floor anchor then back.
+- Transmit failure mid-chunk → range widens → while playing, steps from `hi` (never above the target); the next silent adjustment or the standby repair anchors; never above cap.
 - Nightly: runs when idle; skipped when anything is on, and runs the next night.
 - Restart: saved state reloads, no IR at startup, standby timers for zones believed on.

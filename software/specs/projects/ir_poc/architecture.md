@@ -115,18 +115,23 @@ Volume is stored as an integer number of **half-dB** (`Level = int`; -40.0 dB = 
 ```python
 class ZoneId(StrEnum): MAIN = "main"; ZONE2 = "zone2"
 
-@dataclass
-class ZoneState:            # what the software believes the amp is doing
-    on: bool
-    input: str | None       # input name from the code table, e.g. "dvd", "cd", "phono"
-    level: Level | None     # None = unknown (needs an anchor before relative steps)
+@dataclass(frozen=True)
+class LevelRange:           # the real level is somewhere in [lo, hi] (controller.md)
+    lo: Level
+    hi: Level
 
-@dataclass
+@dataclass(frozen=True)
+class ZoneState:            # what the software believes the amp is doing
+    on: bool | None         # None = unknown: a power send failed after it started
+    input: str | None       # input name from the code table, e.g. "dvd", "cd", "phono"; None = unknown
+    level: LevelRange       # fully unknown = [floor, top] (needs an anchor before relative steps)
+
+@dataclass(frozen=True)
 class AmpState:
     zones: dict[ZoneId, ZoneState]
     ready_at: float         # monotonic time the amp accepts commands (power-on settle)
     @property
-    def standby(self) -> bool: return not any(z.on for z in self.zones.values())
+    def standby(self) -> bool: return not any(z.on is True for z in self.zones.values())
 
 @dataclass
 class ZoneDesired:          # what the Controller wants
@@ -134,6 +139,8 @@ class ZoneDesired:          # what the Controller wants
     input: str
     level: Level            # already curved, capped and quantized
 ```
+
+`on` is `bool | None`, not a plain bool: if a zone ON/OFF send fails after it started, assuming either outcome could leave presses going to a zone that is really off, so the believed level would drift from the real one and a later up-sequence could exceed the cap. Unknown makes the reconciler resend the discrete code first; it counts as off for `standby`, so the settle delay is waited for whenever the amp might be waking.
 
 Persisted state (`state.json`, schema version 1), written atomically (temp file + rename) after every change, at most every 0.5 s:
 
@@ -146,7 +153,7 @@ Persisted state (`state.json`, schema version 1), written atomically (temp file 
  "last_nightly": "2026-11-29"}
 ```
 
-The same JSON is published retained to `stereo/state` on MQTT. On startup, if `state.json` is missing (rebuilt container), `stereo` waits up to 3 s for the retained message and seeds from it. If neither exists, every zone level is `None` (unknown).
+The same JSON is published retained to `stereo/state` on MQTT. On startup, if `state.json` is missing (rebuilt container), `stereo` waits up to 3 s for the retained message and seeds from it. If neither exists, every zone's power, input and level are unknown (level range `[floor, top]`).
 
 `targets.<key>.airplay_db` is used when (re)spawning shairport-sync: it becomes `default_airplay_volume`, so the receiver offers its real last level after a restart rather than a default ([receivers.md](components/receivers.md#volume-continuity)).
 
@@ -303,8 +310,8 @@ Details, including the anchor rules, in [controller.md](components/controller.md
 
 ## Technical challenges and decisions
 
-1. **No feedback over IR.** State is believed, not read. Every IR send updates the believed state only after the transmitter confirms the frame went out (`execute_service` with `api.respond`). A timeout or error mid-sequence sets that zone's level to `None`; the next adjustment anchors first. The standby repair and the 04:00 reset bound drift to one day.
-2. **Never too loud.** Enforced in three places: the curve clamps to `[min_db, cap_db]`; the reconciler refuses to step a zone above `cap_db` (assertion plus test); anchors may only move up to a "safe" level, -40 dB. Malformed or missing volume is "no change". See [controller.md](components/controller.md#safety).
+1. **No feedback over IR.** State is believed, not read. Every IR send updates the believed state only after the transmitter confirms the frame went out (`execute_service` with `api.respond`). A timeout or error mid-sequence widens that zone's believed level range; the next silent adjustment anchors first, while playing it steps from the top of the range (never above the target) and leaves the anchor to the standby repair. Only a fully unknown range (state lost) is anchored while playing, with the normal anchor rule (the -40 dB preset, never above it or a lower cap), so the session doesn't stay near-silent. The standby repair and the 04:00 reset bound drift to one day.
+2. **Never too loud.** Enforced in three places: the curve clamps to `[min_db, cap_db]`; the reconciler refuses to step a zone above `cap_db` (assertion plus test); anchors may only move up to a "safe" level, -40 dB or the cap if that is lower. Malformed or missing volume is "no change". See [controller.md](components/controller.md#safety).
 3. **Held-key acceleration.** Each press is N, I, N frames followed by `press_gap_ms` of idle, all inside the timings sent to the ESP32, so Wi-Fi jitter can only lengthen gaps, never shorten them. The ESP32 serializes transmits, so two calls can't overlap ([ir.md](components/ir.md#press-and-chunk-format)).
 4. **Cancel latency vs efficiency.** A transmit can't be stopped once it starts. Chunks of 4 presses (about 2 s at a 300 ms gap) bound how long a stale target keeps moving. Tunable.
 5. **shairport event quirks.** Volume can arrive before `active_start`; the first volume after a process restart is `default_airplay_volume`; AP2 pause starts shairport's own timeout. Handled by: desired state accepting volume any time, writing `default_airplay_volume` from saved state, and `stereo` owning standby with `active_state_timeout = 20` ([receivers.md](components/receivers.md)).
@@ -348,7 +355,7 @@ All tests run in the cloud VM with no hardware. `uv run pytest` and `uv run ruff
 | Metadata parser | Real byte streams (from the 5.6.3 format) split across arbitrary read boundaries; unknown codes ignored; malformed base64 and bad `pvol` → no event | pytest + hypothesis for chunking |
 | IR driver + reconciler | Against `FakeIrTransport` → `FakeDenonAmp`: stepping, chunking, latest-wins, cancel mid-sequence, two zones interleaved, transmit error → unknown → anchor, settle handling, press gaps never below `press_gap_ms` | pytest-asyncio |
 | Controller scenarios | Injected events and a fake clock: fast and slow start, volume bursts, pause → standby → repair → off, resume cancels, record player on/off/auto-off, AirPlay preempts record, nightly reset skip/run, fix button, restart with saved state, Option 1 offset | pytest-asyncio; after each scenario the fake amp equals the tracked state |
-| Safety properties | Random event sequences (hypothesis stateful testing) never drive `FakeDenonAmp` above any zone's cap and never jump above max(current, -40 dB) during an anchor | hypothesis |
+| Safety properties | Random event sequences (hypothesis stateful testing) never drive `FakeDenonAmp` above any zone's cap and never jump above max(current, min(-40 dB, cap)) during an anchor | hypothesis |
 | Supervisor | Spawns `tests/fake_shairport.py` (writes scripted items to the FIFO, exits on cue); checks events, restart with backoff, stderr capture, no events from deliberate stops | pytest-asyncio |
 | HA bridge | Discovery payloads (golden), state publish, command handling, retained commands ignored, LWT | fake `MqttClient` |
 | Install | `install.sh --no-systemd` in a `debian:trixie` container: builds, `shairport-sync -V` shows AirPlay 2 and the pinned version; two instances with the dummy backend start on different ports and create their FIFOs | shell test, run manually in the VM (slow) |

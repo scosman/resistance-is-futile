@@ -15,11 +15,8 @@ from stereo.amp.model import Level, ZoneId, db_to_level
 from stereo.clock import Clock
 from stereo.config import AmpConfig
 from stereo.ir.codec import Code, carrier_for, decode_presses
-from stereo.ir.codes import CODES, INPUTS, PRESET_CMDS, ZONE_CMDS, Cmd
+from stereo.ir.codes import CODES, DENON_TOP_DB, INPUTS, PRESET_CMDS, ZONE_CMDS, Cmd
 from stereo.ir.transport import IrNotConnected, IrSendUnknown
-
-DENON_TOP_DB = 18.0
-"""Highest level the AVR-888 displays, for both zones."""
 
 _GAP_EPSILON_S = 1e-6  # press times are floats built from µs offsets
 
