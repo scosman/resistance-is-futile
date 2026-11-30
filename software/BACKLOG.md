@@ -8,6 +8,7 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] **Fix the outdoor speakers:** switch the plug through Homebridge (it isn't in HA; `OutdoorController` only calls HA REST), and feed the outdoor amp from the Sound Blaster's headphone amp so volume works. Then add the outdoor target back (delete `config/live.toml`, back to `option1.toml`).
 - [ ] **Separate AirPlay receivers for Kitchen (Zone 2) and Front Room (main)**: Option 2 (`config/option2.toml`). Needs the X-Fi optical out into the Denon's DVD input (with its digital assign) and a live test.
 - [ ] **P2: optical output instead of line out** for the main zone (audio path B: ALSA multi, main on optical). TBD if there is any major benefit.
+- [ ] **Set the Denon to pure analog unless the input is optical:** for the analog AirPlay path (CD), use the amp's Pure Direct / analog bypass mode, so the signal skips its DSP; keep the normal mode for optical.
 - [ ] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping (the parked plan); `AmpDriver` is the seam.
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
 - [ ] P3: HA status dashboard (functional spec).
