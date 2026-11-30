@@ -4,7 +4,7 @@
 
 Goal: add serial (Denon RS-232 protocol) control to the AVR-888 by tapping the main processor's serial lines at the unused header CX901, so Home Assistant can set exact volume, power and input. The 888 runs the same firmware as the AVR-2308CI (CPU part 00D GEN 8610) but omits the serial chip and DB-9 port.
 
-Current working pinout (CX901, counted from the bottom in the manual photo): pins 3 and 4 = processor TX/RX (which is which TBD), pin 5 = probably ground (to confirm).
+Current working pinout (CX901, counted from the top of the p.94 foil drawing = from the bottom on the real board and in the manual photo; not JST pin numbers): **pin 3 = processor TX (pin 31, TXD1), pin 4 = processor RX (pin 32, RXD1), confirmed from the drawing (2026-11-30)**; pin 5 = probably ground (to confirm).
 
 Background and evidence: see [docs/FINDINGS.md](docs/FINDINGS.md).
 
@@ -23,7 +23,7 @@ A working serial link is useless if the software side doesn't come together, so 
 
 - [ ] Look inside the amp (unplugged): top cover + right side panel off. Confirm CX901 is a 10-pin 2.0 mm header, check clearance for a plug, note which way pin 1 faces. Do the pin-5 ground continuity check while there.
 - [ ] Find a USB DAC with optical out (basement). Plug it into the Proxmox host, run `aplay -l`; if it shows up, plan A audio is confirmed. It must also have analog outputs: confirmed that Zone 2 cannot play optical/coax sources (AVR-888 owner's manual), so Zone 2 needs the DAC's analog out into an analog input (e.g. CD). See docs/research/prior_art_serial.md.
-- [ ] Re-trace which of CX901 pins 3/4 is TX vs RX (optional; the listening test also answers it).
+- [x] Re-trace which of CX901 pins 3/4 is TX vs RX: pin 3 = TX (pin 31), pin 4 = RX (pin 32). See docs/FINDINGS.md item 6.
 - Note: the serial parts are cheap and AliExpress is slow, so ordering them now, in parallel with research, is reasonable. The research gate mostly affects the software and the DAC choice.
 
 ## 1. Buy
@@ -36,13 +36,12 @@ A working serial link is useless if the software side doesn't come together, so 
   - Examples that fit: FTDI's own TTL-232R-5V cable; DSD TECH SH-U09C / SH-U09C2 (jumper to 5V); SH-U09C5 works but is a dongle with no cable.
   - Not an RS-232/DB-9 adapter. Avoid 3.3V-only (CP2102/CH340) boards.
   - Never connect the adapter's own 5V/VCC wire.
-  - Usual FTDI colours (check the label): black GND → CX901 ground; orange TXD → amp RX (via 1 kΩ while hunting); yellow RXD → amp TX; red VCC, brown CTS, green RTS → unused.
+  - Usual FTDI colours (check the label): black GND → CX901 ground; orange TXD → CX901 pin 4 (amp RX, via 1 kΩ while testing); yellow RXD → CX901 pin 3 (amp TX); red VCC, brown CTS, green RTS → unused.
 - [ ] Small extras: 1 kΩ resistor (series on adapter TX during pin hunting), fine test hooks, multimeter.
 
 ## 2. Research (while waiting for parts)
 
-- [ ] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1). Path: IC105 pin 31/32 → JV20/JV21 jumpers → series resistors (R162–R165 group) → CX901 pins 3/4.
-  - Fallback if the drawing is ambiguous: the live listening test in stage 4 identifies TX for sure.
+- [x] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1): pin 3 = TX, pin 4 = RX. Path: IC105 pin 31 → JV21, pin 32 → JV20 → series resistors (R162–R165 group) → CX901 pins 3/4. The listening test in stage 4 double-checks it.
 - [ ] Wait for parts.
 
 ## 3. Case open (amp unplugged)
@@ -55,9 +54,9 @@ A working serial link is useless if the software side doesn't come together, so 
 
 ## 4. Live test and install
 
-- [ ] TODO: listening test at 9600 baud (find TX), then send `PW?` through 1 kΩ (find RX).
+- [ ] TODO: listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
-  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3 or 4. Turn the volume knob, watch for `MV…`.
+  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
 - [ ] TODO: permanent cable routing and reassembly.
 - [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
 

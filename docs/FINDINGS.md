@@ -19,7 +19,8 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
 3. The 888 uses the same pre-programmed processor part (00D GEN 8610) as the 2308CI and the European 2308, so the serial-control firmware is present.
 4. The board is single-sided: the top-side drawing (p.93) is the underside copper seen through the board, and "JV" parts are wire jumpers on top.
 5. CX901, a 10-pin "CON.BASE(KR-PH)" header (JST PH 2.0 mm), sits at the board edge near the processor. Likely a factory programming header: this processor family (Renesas M32C/87) programs over the same UART1 pins. Not confirmed by any source. Denon documents flash-writing jigs on sibling models (e.g. AVR-1910, 8-pin cable), not on this one.
-6. Traced: processor pins 31/32 → JV20/JV21 → series resistors → CX901 pins 3 and 4.
+6. **Confirmed (2026-11-30), TX/RX resolved:** CX901 pin 3 = processor pin 31 (TXD1, processor transmit); CX901 pin 4 = processor pin 32 (RXD1, processor receive). Path: pin 31 → JV21 → series resistors (R162–R165 group) → CX901 pin 3; pin 32 → JV20 → series resistors → CX901 pin 4. The two traces run side by side and never cross (foil drawing p.94: `images/user/cx901_trace_31_32_*.png`, `images/user/jv20_jv21_traced.png`). Each jumper feeds two resistors in the group (one presumably toward the IC104 footprint on the 2308CI), so continuity from CX901 to the processor side reads through a resistor, not a beep.
+   - Pin numbering: "pin N" always means the Nth pad counted from the top of the p.94 foil drawing, which is from the bottom on the real board. These are **not** JST pin numbers; which way round the header is fitted is unknown.
 7. Pin 5 joins a board-wide copper fill that also forms the shared side of the processor's decoupling capacitors (C149–C154), so it is most likely ground.
 8. The board lies flat behind the heatsink on the right-hand side (seen from the front). CX901 is visible in the manual's Picture A (p.14) from the side, behind the PWB holder; the side panel comes off.
 9. Logic is 5V: processor VCC is marked +5V, the 2308CI's HIN202 runs at 5V, and the board has 5V regulators (PQ050DNA1ZPH) but no 3.3V one.
@@ -49,6 +50,8 @@ The firmware could use a model-select input to disable serial on the 888. The AV
 | `images/user/cx901_photo_circled.png` | **Best shot of CX901**: manual top-view photo, header circled, jumpers approaching it |
 | `images/user/picture_a_side_view.png` | Manual Picture A (p.14): board from the side, confirms identity, orientation and side-panel access |
 | `images/user/cx901_underside_serial_pads.png` | Underside: the two serial pads (red) feeding the resistors toward CX901 |
+| `images/user/cx901_trace_31_32_annotated.png`, `images/user/cx901_trace_31_32_clean.png` | Foil drawing (p.94): processor pin 31 (red) and 32 (blue) traced through the jumpers and R162–R165 to CX901 pins 3 and 4 from the top; clean copy for checking |
+| `images/user/jv20_jv21_traced.png` | JV21 (red, pin 31) and JV20 (blue, pin 32) |
 | `images/user/jv20_jv21_12mm5.png`, `images/user/jv21_left_end.png` | JV20/JV21 jumper markings (12.5 mm wire jumpers) |
 | `images/user/r331_r334_array.png` | R331–R334 group sharing the big copper fill |
 | `images/user/c149_c154_decoupling.png` | Decoupling capacitors whose shared side joins the fill (pin 5 = likely ground) |
