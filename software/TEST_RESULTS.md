@@ -82,4 +82,6 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 - **Fix (HA button, paused):** -40 dB preset in both zones, then steps to the AirPlay level; display matched exactly (main -52.0, Zone 2 -64 for AirPlay -22.2).
 - Fix while *playing* only drops (floor anchor when below every preset), so after a manual dial turn *up* it can't realign; pause first, then Fix.
 - **Amp setting needed:** main had no sound on CD because a digital input was assigned to CD (the selector showed "DIGITAL"); Zone 2 always plays analog. Fixed on the amp: Input Setup → Digital In Assign → CD = OFF. Required for audio path A.
+- **iPhone volume buttons:** both zones follow; N ups then N downs return to the same level. Speed: chunks of 4 alternate between the zones, so main moves ~1 dB/s while Zone 2 also moves (~2 dB/s alone); a big change takes 10–20 s. Accepted for now.
+- **Siri volume:** works, display exact. Siri percent isn't linear in AirPlay dB at the low end: 30% → -23.92 (linear: -21), main -55.5 / Zone 2 -67.0; 50% → -14.54 (linear: -15), main -36.5 / Zone 2 -48.0.
 - Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
