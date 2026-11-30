@@ -7,7 +7,7 @@ Findings from the live stage (L1–L3 in [`specs/projects/ir_poc/implementation_
 - Proxmox host `cellar`, kernel 6.17.2-1-pve. Container 120 (`stereo`, Debian 13.1) at 192.168.1.37, made with `create-container.sh --lirc`. HA at 192.168.1.31.
 - `install.sh`: NQPTP 1.2.9, shairport-sync 5.6.3 (AirPlay 2, smi11).
 - `stereo doctor` clean, with the service running too (AirPlay advertising, NQPTP start order).
-- Config `config/live.toml`: Option 1 without the outdoor target, AirPlay name "New Stereo" while the old system still uses "Stereo".
+- Config `config/live.toml`: Option 1 without the outdoor target, AirPlay name "New Stereo" while the old system still used "Stereo"; renamed to "Stereo" on 2026-11-29 (the new system is in use).
 - Outdoor target deferred: no outdoor DAC plugged in yet, and the plug is a TP-Link in Homebridge, not in HA.
 - X-Fi HD is ALSA card `HD` (`hw:CARD=HD,DEV=0..2`). Container root can't open `/dev/snd` (unmapped host owner), the `stereo` user (audio group) can; `stereo doctor` now checks outputs as that user.
 - HA shows the "Stereo" MQTT device with all 11 entities once HA's MQTT integration is added.
@@ -92,3 +92,10 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 ## ESP32: out (2026-11-30)
 
 The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lirc"`) is the transmitter. The ESP32 comparison in L2 is dropped; cleanup is in [`BACKLOG.md`](BACKLOG.md).
+
+## Outdoor target (2026-11-29)
+
+- **X-Fi headphone jack: not a separate output.** The USB descriptors show one analog path: USB stream → feature unit 2 (`PCM Playback Volume`, -64..0 dB) → one output terminal. The line out and the headphone jack share that stream, so the headphone jack plays the Denon's audio. The front knob is a USB HID device (`kbd` handler), not a mixer control. `DEV=1` and `DEV=2` are both the S/PDIF endpoint (`DEV=2` is the non-PCM mode).
+- **MacBook onboard audio (card `PCH`, CS8409):** no playback volume or switch controls; on this MacBook the headphone jack is behind a second codec the mainline driver doesn't set up. Not used.
+- Decision: a second USB DAC (`CARD=OUTDOOR`), with shairport-sync software volume.
+- Homebridge at 192.168.1.28:8581: Homebridge 2.0.2, homebridge-config-ui-x 5.23.0; `sessionTimeout` 788400000 s (25 years), not inactivity-based, so one login token lasts. `/api/auth/check` and `/api/accessories/<id>` need the token (401 without).

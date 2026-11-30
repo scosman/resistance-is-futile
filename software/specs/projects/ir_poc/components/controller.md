@@ -206,7 +206,7 @@ Timers use the injected `Clock` (`monotonic()`, `now()`, `call_at()`), so tests 
 
 ## Outdoor controller (outdoor.py)
 
-Separate from the amp path, same pattern: `active_start`/`resume` for an outdoor target → `HaRest.switch(plug_entity, on=True)` (cancels its standby timer); `pause`/`active_end` → standby timer; fire → `switch(off)`. Volume is shairport's software volume, so `stereo` only logs it. The plug's state is not tracked (HA is the source of truth); a failed REST call is retried 3× with backoff and on the next transition.
+Separate from the amp path, same pattern: `active_start`/`resume` for an outdoor target → `HomebridgeRest.switch(plug_accessory, on=True)` (cancels its standby timer); `pause`/`active_end` → standby timer; fire → `switch(off)`. Volume is shairport's software volume, so `stereo` only logs it. The plug's state is not tracked (Homebridge is the source of truth); a failed REST call is retried 3× with backoff and on the next transition.
 
 ## HA entities (ha/bridge.py)
 

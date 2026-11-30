@@ -223,10 +223,14 @@ class NetworkConfig(_Model):
 
 
 class HaConfig(_Model):
-    url: Annotated[str, Field(pattern=r"^https?://")]
     mqtt_host: NonEmptyStr
     mqtt_port: Port = 1883
     discovery_prefix: NonEmptyStr = "homeassistant"
+
+
+class HomebridgeConfig(_Model):
+    url: Annotated[str, Field(pattern=r"^https?://")]
+    """Homebridge UI (homebridge-config-ui-x); its REST API switches the outdoor plug."""
 
 
 class ReceiversConfig(_Model):
@@ -244,7 +248,8 @@ class TargetConfig(_Model):
     port: Port
     device_id: Annotated[str, Field(pattern=r"^0x[0-9A-Fa-f]{12}$")]
     output: NonEmptyStr
-    plug_entity: NonEmptyStr | None = None
+    plug_accessory: NonEmptyStr | None = None
+    """Homebridge `uniqueId` of the outdoor plug."""
     volume_max_db: int | None = None
     volume_range_db: Annotated[int, Field(gt=0)] | None = None
     address: IPv4Address | None = None
@@ -258,7 +263,7 @@ class TargetConfig(_Model):
         if self.kind == "denon":
             if not self.zones:
                 problems.append(("zones", "a denon target must drive at least one zone"))
-            for key in ("plug_entity", "volume_max_db", "volume_range_db"):
+            for key in ("plug_accessory", "volume_max_db", "volume_range_db"):
                 if getattr(self, key) is not None:
                     problems.append((key, "only allowed on outdoor targets"))
             drives_both = set(self.zones) == set(ZoneId)
@@ -273,7 +278,7 @@ class TargetConfig(_Model):
                 problems.append(("zones", "outdoor targets drive no amp zones"))
             if self.zone2_offset_db is not None:
                 problems.append(("zone2_offset_db", "only allowed on a target driving both zones"))
-            for key in ("plug_entity", "volume_max_db", "volume_range_db"):
+            for key in ("plug_accessory", "volume_max_db", "volume_range_db"):
                 if getattr(self, key) is None:
                     problems.append((key, "required on outdoor targets"))
         if self.output == AUDIO_PATH_B_OUTPUT:
@@ -298,6 +303,7 @@ class Config(_Model):
     schedule: ScheduleConfig
     network: NetworkConfig
     ha: HaConfig
+    homebridge: HomebridgeConfig
     receivers: ReceiversConfig = ReceiversConfig()
     targets: tuple[TargetConfig, ...]
 
@@ -483,7 +489,7 @@ def load_environment(env_file: Path, base: Mapping[str, str] = os.environ) -> di
 class Secrets:
     mqtt_username: str | None = None
     mqtt_password: str | None = None
-    ha_token: str | None = None
+    homebridge_token: str | None = None
     esphome_noise_psk: str | None = None
 
     @classmethod
@@ -494,7 +500,7 @@ class Secrets:
         return cls(
             mqtt_username=get("MQTT_USERNAME"),
             mqtt_password=get("MQTT_PASSWORD"),
-            ha_token=get("HA_TOKEN"),
+            homebridge_token=get("HOMEBRIDGE_TOKEN"),
             esphome_noise_psk=get("ESPHOME_NOISE_PSK"),
         )
 

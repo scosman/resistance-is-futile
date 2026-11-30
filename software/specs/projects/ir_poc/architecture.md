@@ -22,7 +22,7 @@ Inputs: `project_overview.md`, `functional_spec.md`, research in [`research/arch
                                                        Controller (single owner of policy state)
                                                          │ desired zone state      │ plug on/off
                                                          ▼                         ▼
-                                                   AmpReconciler           OutdoorController ──HA REST──▶ smart plug
+                                                   AmpReconciler           OutdoorController ──Homebridge REST──▶ smart plug
                                                          │ AmpDriver ops
                                                          ▼
                                                    IrAmpDriver ──timings──▶ IrTransport ─┬─LIRC write──▶ MCE USB transceiver ──IR──▶ AVR-888
@@ -78,10 +78,10 @@ src/stereo/
     metadata.py             FIFO reader + item parser → ReceiverEvent
     supervisor.py           spawn/restart children, stderr capture
   outdoor.py                OutdoorController
+  homebridge.py             HomebridgeRest (plug On/off, doctor check)
   ha/
     bridge.py               HaBridge: discovery, state publish, command subscribe
     mqtt.py                 MqttClient protocol + aiomqtt impl + fake
-    rest.py                 HaRest (switch turn_on/off) + fake
   doctor.py                 environment checks
 tests/                      see Testing
 irtx/                       standalone uv package: LIRC transmitter, its CLI (`irtx doctor`, ...),
@@ -106,7 +106,7 @@ Runtime paths (never in git): `/var/lib/stereo/state.json` (systemd `StateDirect
 | `irtx` (path dependency, `irtx/`) | LIRC transmitter (MCE USB) | Built for this ([ir_lirc_transmitter](../ir_lirc_transmitter/architecture.md)); writes `/dev/lirc-mce` directly, no `lircd` |
 | `aioesphomeapi` (pin ≥46.32) | ESP32 native API | Official client; awaitable `execute_service` with `api.respond` ([research](research/architecture-unknowns/esphome-raw-transmitter/summary.md)) |
 | `aiomqtt` | HA MQTT discovery + commands | Thin asyncio wrapper over paho; maintained |
-| `httpx` | HA REST for the outdoor plug | Async, simple, timeouts |
+| `httpx` | Homebridge REST for the outdoor plug | Async, simple, timeouts |
 | `pydantic` v2 | Config validation | Clear errors for a hand-edited TOML file |
 | `typer` | CLI | Subcommands with little code |
 | stdlib `tomllib`, `asyncio`, `logging`, `json` | | |
@@ -224,10 +224,12 @@ layout = "ports"               # "ports" (A: one IP, port per target) | "nics" (
 address = "192.168.1.37"       # container IP (layout A)
 
 [ha]
-url = "http://192.168.1.31:8123"
 mqtt_host = "192.168.1.31"
 mqtt_port = 1883
 discovery_prefix = "homeassistant"
+
+[homebridge]
+url = "http://192.168.1.28:8581"
 ```
 
 ```toml
@@ -254,7 +256,7 @@ kind = "outdoor"
 port = 7002
 device_id = "0x02A1B2C3D4E2"
 output = "hw:CARD=OUTDOOR,DEV=0"
-plug_entity = "switch.outdoor_amp"
+plug_accessory = "<Homebridge uniqueId>"
 volume_max_db = -10            # whole dB; shairport software volume cap
 volume_range_db = 50
 ```
@@ -265,7 +267,7 @@ Validation rules (startup fails with a clear message): every zone is driven by a
 
 **Option 1 audio path.** Default (A): the "Stereo" target writes to the X-Fi analog out, and both zones select the analog input. The later-phase alternative (B) sets the target's `output` to an ALSA `multi` PCM (`stereo_both`) that writes the same stream to optical (DEV=1) and analog (DEV=0); main then uses `airplay_input = "dvd"`. For B, `stereo` renders an `asound.conf` fragment into `/run/stereo/` and points `ALSA_CONFIG_PATH` at it for that child. B is built in its own phase and only enabled by config.
 
-Secrets in `.env` (git-ignored, template `.env.example`): `MQTT_USERNAME`, `MQTT_PASSWORD`, `HA_TOKEN`, optional `ESPHOME_NOISE_PSK`, `STEREO_CONFIG`.
+Secrets in `.env` (git-ignored, template `.env.example`): `MQTT_USERNAME`, `MQTT_PASSWORD`, `HOMEBRIDGE_TOKEN`, optional `ESPHOME_NOISE_PSK`, `STEREO_CONFIG`.
 
 ## Component interfaces
 
@@ -342,7 +344,7 @@ Details, including the anchor rules, in [controller.md](components/controller.md
 | shairport-sync exits | Supervisor emits `process_exited` (Controller treats the target as inactive, starting standby), restarts with backoff 1 s → 30 s. Deliberate stops emit nothing. |
 | DAC missing | Child exits on ALSA open failure → same as above; `doctor` reports the card. |
 | MQTT down | aiomqtt reconnect loop. AirPlay control works without it; HA entities show unavailable (LWT on `stereo/status`). Commands sent while down are lost (HA doesn't queue). |
-| HA REST down (outdoor plug) | Retry 3× with backoff, then log an error; retried on the next activity change. |
+| Homebridge REST down (outdoor plug) | Retry 3× with backoff, then log an error; retried on the next activity change. |
 | state.json corrupt | Logged, renamed to `state.json.bad`, start with levels unknown. |
 | Unexpected exception in a task | Logged with traceback; the TaskGroup ends, `stereo` exits non-zero, systemd restarts it (`Restart=always`, `RestartSec=2`). State is on disk, so a restart is safe. |
 
@@ -354,7 +356,7 @@ Logging: stdlib `logging`. Under systemd, plain `level component message key=val
 - **`install.sh`** (in the container, idempotent, re-runnable): apt build deps; build NQPTP 1.2.9 then shairport-sync 5.6.3 from pinned tags into `/usr/local` (skipped when `shairport-sync -V` already reports the pinned version); configure flags from [research](research/architecture-unknowns/shairport-sync-integration/summary.md) (`--with-airplay-2 --with-ssl=openssl --with-alsa --with-soxr --with-avahi --with-metadata --with-pipe --with-dummy`); install uv; `uv sync`; create the `stereo` user (groups `audio`); Avahi config (`allow-interfaces`, `use-ipv6=no`); disable systemd-resolved mDNS; disable IPv6 on the container NICs; install NQPTP unit + `nqptp-override.conf`, and `stereo.service`; copy `.env.example` to `.env` if absent; `v4l-utils` (`ir-ctl`) for checking the transceiver by hand, and `/usr/local/bin/irtx`. Flag `--no-systemd` for testing in a plain Docker container.
 - **`stereo.service`**: `User=stereo`, `WorkingDirectory=<repo>/stereo_v2/software`, `ExecStart=uv run stereo run`, `After=network-online.target nqptp.service avahi-daemon.service`, `Requires=nqptp.service`, `StateDirectory=stereo`, `RuntimeDirectory=stereo`, `Restart=always`.
 - **Updates**: `git pull && sudo systemctl restart stereo` (`stereo update` wraps it and re-runs `install.sh` when the pinned versions changed).
-- **`stereo doctor`**: config valid; `.env` keys present; `shairport-sync -V` / `nqptp -V` versions and `smi11`; nqptp and avahi active; each `output` card opens (`aplay -L`); the configured IR transmitter: ESP32 connects and lists `send_raw` (`esphome`), or irtx's LIRC health checks, one line each, driver as a warning only (`lirc`), skipped for `fake`; MQTT login; HA REST token works and `plug_entity` exists; with the service running, `avahi-browse -rt _airplay._tcp` shows each target on its own hostname/port; prints the effective config. Exit code non-zero if anything fails.
+- **`stereo doctor`**: config valid; `.env` keys present; `shairport-sync -V` / `nqptp -V` versions and `smi11`; nqptp and avahi active; each `output` card opens (`aplay -L`); the configured IR transmitter: ESP32 connects and lists `send_raw` (`esphome`), or irtx's LIRC health checks, one line each, driver as a warning only (`lirc`), skipped for `fake`; MQTT login; Homebridge token works and `plug_accessory` exists; with the service running, `avahi-browse -rt _airplay._tcp` shows each target on its own hostname/port; prints the effective config. Exit code non-zero if anything fails.
 
 ## Testing strategy
 

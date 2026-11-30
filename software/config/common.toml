@@ -57,7 +57,9 @@ layout = "ports"               # "ports" (A: one IP, port per target) | "nics" (
 address = "192.168.1.37"       # container IP (layout A)
 
 [ha]
-url = "http://192.168.1.31:8123"
 mqtt_host = "192.168.1.31"
 mqtt_port = 1883
 discovery_prefix = "homeassistant"
+
+[homebridge]
+url = "http://192.168.1.28:8581"   # Homebridge UI; switches the outdoor plug

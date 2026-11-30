@@ -5,13 +5,14 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 ## Features
 
 - [ ] **Unplug and remove the ESP32** IR blaster: it's out (the USB transceiver replaces it). Take it off the amp, remove its device and legacy switches from HA, and drop the ESP32 work from L2/L3. The `esphome` transport code can stay.
-- [ ] **Fix the outdoor speakers:** switch the plug through Homebridge (it isn't in HA; `OutdoorController` only calls HA REST), and feed the outdoor amp from the Sound Blaster's headphone amp so volume works. Then add the outdoor target back (delete `config/live.toml`, back to `option1.toml`).
+- [ ] **Fix the outdoor speakers** (in progress): the plug is switched through Homebridge (`HomebridgeRest`, done). Audio: a second USB DAC, not the X-Fi headphone jack (one analog stream, the same audio as the line out); volume is shairport's software volume. Left: plug in the DAC, set `plug_accessory`, add the outdoor target back (delete `config/live.toml`, back to `option1.toml`), live test. **Open (check on the hardware):** (1) what is wired to the Denon's Zone 2 out, kitchen or the outdoor amp? The old Feb 2024 notes (`../../stereo_controller/readme.md`) say Zone 2 fed the outdoor amp, and the old "Outdoor Speakers" was a dummy switch that sent Zone 2 on/off over IR; if so, outdoor is Zone 2 and needs no second DAC. (2) Which plug powers the outdoor amp? No old automation switched it; if it's in Homebridge, it's one of the TP-Link outlets Tripod, Plug 1, Plug 2, Fan Hood, String lights.
 - [ ] **Separate AirPlay receivers for Kitchen (Zone 2) and Front Room (main)**: Option 2 (`config/option2.toml`). Needs the X-Fi optical out into the Denon's DVD input (with its digital assign) and a live test.
 - [ ] **P2: optical output instead of line out** for the main zone (audio path B: ALSA multi, main on optical). TBD if there is any major benefit.
 - [ ] **Set the Denon to pure analog unless the input is optical:** for the analog AirPlay path (CD), use the amp's Pure Direct / analog bypass mode, so the signal skips its DSP; keep the normal mode for optical.
 - [ ] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping (the parked plan); `AmpDriver` is the seam.
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
 - [ ] P3: HA status dashboard (functional spec).
+- [ ] **Remove the old stereo automations from HomeKit:** all of them (the old Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, see `../../HomekitAutomations.md`); the new service does it all.
 
 ## Speed
 
