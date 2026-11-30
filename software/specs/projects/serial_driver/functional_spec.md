@@ -31,6 +31,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 ### Startup
 
 - Open the port and read the amp's full state: power, main zone on/off, main level, main input, Zone 2 on/off, Zone 2 level, Zone 2 input.
+- No reply to `PW?` at startup means standby (it can't answer then) or no power; either way the driver treats the amp as in standby with zone levels and inputs unknown, and reads them after the next wake. The link counts as connected while the port is open; "Amp connected" goes off only when a wake gets no reply (below).
 - Nothing is sent until the Controller asks (same as today: zones are held until something takes or releases them). Because the state is read, the slow "state unknown" path is gone: a held zone always starts with desired = what the amp reports.
 - Saved amp state from `.state/` is ignored under serial (the amp is the source of truth). Policy state (last levels, AirPlay volumes, record player) still restores.
 
@@ -38,13 +39,15 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - Each desired level change for a zone sends one absolute set (`MV` for main, `Z2` level for Zone 2). Latest wins: while one command is in flight, newer targets replace older ones; at most one command is outstanding at a time, with the protocol's minimum spacing between commands.
 - No debounce beyond that: a slider drag produces a stream of sets at the protocol's pace, each one the latest target.
-- Levels are the zone's own granularity (main 0.5 dB, Zone 2 1 dB, per config `step`); the Controller already quantizes.
+- Levels are the zone's own granularity: main 0.5 dB (`MV455` = -34.5 dB), Zone 2 whole dB only (`Z2` takes two digits, -70 to +18 dB); config `step` already says so (main 1, Zone 2 2 half-dB) and the Controller quantizes to it.
+- The amp's own reports confirm each set; a set the amp silently ignores (old Denons don't reply to bad commands) is caught by a follow-up query (see Link and amp failures).
 - Defense in depth: the driver refuses (SafetyError, fail-stop) any level above the zone's `cap_db`, as the IR driver does.
 
 ### Zone power and standby
 
-- Zone on: main and Zone 2 independently, from standby or with the other zone on. After a wake from standby, commands wait for the amp to be ready (the settle; measured live, configurable).
-- Zone off: per zone. Both zones off leaves the amp in standby (the amp does this itself; if it doesn't, the driver sends the standby command — confirmed live).
+- Zone on: main and Zone 2 independently, from standby or with the other zone on. From standby the driver sends `PWON` first, then waits the settle before any other command (the protocol document asks for 4 s after `PWON`; default `amp.settle_s` under serial is 4.0, measured live). With the amp already on, a zone on is immediate.
+- Zone off: per zone (`ZMOFF`, `Z2OFF`). When the last zone goes off the driver sends `PWSTANDBY` (a zone off alone leaves the chassis on, per field reports on the 2308), unless the amp already reports standby.
+- In standby the amp's transmit line is held low (service manual pin table), so it can hear `PWON` but can't answer until it wakes. Under serial, "no replies while the amp reports standby" is normal, not a link failure: the driver knows the amp is in standby from the last `PWSTANDBY` it saw or sent.
 - Before a zone goes off, the driver sets it to its desired (resume) level, so the next power-on (Power On Level = Last) never starts loud. One command, invisible to the user. This replaces the IR "standby repair".
 
 ### Inputs
@@ -55,7 +58,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - The amp's reports (its own messages when something changes, or polling where it doesn't report; see the architecture) update the state: level, zone power, input.
 - The driver never re-sends to undo a change made at the amp. It only sends when the Controller's desired state changes, plus the resync cases below.
-- The Controller adopts an external level change into its level target for that zone (so the HA Record Volume slider shows it, and it is saved). The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
+- The Controller adopts an external level change into its level target for that zone, clamped to the curve (at most 100%, i.e. `cap_db`; at least 0%), so the HA Record Volume slider shows it and it is saved. Adopting never sends anything: an amp above the cap stays where the knob put it. The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
 - In Option 1, a knob change on main doesn't move Zone 2 (Zone 2 follows on the next AirPlay change).
 - A zone switched off at the amp stays off until the Controller next turns it on (e.g. the next play after it went to standby). A zone switched on at the amp is left alone (as today).
 
@@ -67,7 +70,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 ### Link and amp failures
 
 - **Port missing or unplugged:** "Amp connected" goes off in HA; the driver retries opening every 2 s; on reconnect it re-reads the full state, then sends whatever the Controller wants that differs from what it last confirmed.
-- **Amp not answering** (mains off, cable off the board): after the reply timeout the driver marks the state unknown and the link "not connected", keeps polling `PW?` every 5 s, and on the first reply re-reads everything.
+- **Amp not answering while it should be on** (no reply within 10 s of a `PWON`, or a query unanswered while the amp is on: mains off, cable off the board): after the reply timeout the driver marks the state unknown and the link "not connected", keeps polling `PW?` every 5 s, and on the first reply re-reads everything. While idle and on, the driver sends `PW?` after 30 s of silence as a keepalive.
 - **A command not confirmed** (no reply within the timeout): retried up to 2 more times, then logged; the state stays what the amp last reported, and the next desired change or a Fix tries again.
 - **Garbage or unknown lines:** logged at debug and ignored.
 

@@ -50,13 +50,13 @@ A working serial link is useless if the software side doesn't come together, so 
 - [ ] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
 - [ ] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
 - [ ] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
-- [ ] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 3 ≈ 5 V (UART idles high), pin 5 = 0 V. Note any other pin at 5 V and keep clear of it.
+- [ ] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high) but ≈ 0 V in standby (the CPU pin table drives TXD1 low in standby: software/specs/projects/serial_driver/research/denon-serial/denon-protocol/standby-and-power.md). Note any other pin at 5 V and keep clear of it.
 
 ## 4. Live test and install
 
 - [ ] TODO: listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
-  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
+  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
 - [ ] TODO: permanent cable routing and reassembly.
 - [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
 

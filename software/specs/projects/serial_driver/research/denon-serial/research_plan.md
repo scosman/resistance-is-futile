@@ -10,10 +10,10 @@ Feeds the `serial_driver` project (stereo_v2/software/specs/projects/serial_driv
 
 ## Subtopics
 
-- [ ] Denon protocol — exact command set, formats, ranges, events and timing for the AVR-888 / AVR-2308CI generation
-- [ ] Prior art — how existing Denon serial integrations handle echoes, timing, events, parsing and reconnects
+- [x] Denon protocol — exact command set, formats, ranges, events and timing for the AVR-888 / AVR-2308CI generation
+- [x] Prior art — how existing Denon serial integrations handle echoes, timing, events, parsing and reconnects
 - [ ] Async serial in Python — library choice for Python 3.14 asyncio, and faking a port in tests
-- [ ] LXC serial passthrough — FTDI USB-serial into an unprivileged Proxmox LXC container
+- [x] LXC serial passthrough — FTDI USB-serial into an unprivileged Proxmox LXC container
 
 ## Focus Details
 
