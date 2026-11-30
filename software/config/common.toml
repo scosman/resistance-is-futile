@@ -31,7 +31,7 @@ airplay_input = "cd"
 transport = "lirc"             # "lirc" (MCE USB transceiver) | "esphome" (ESP32) | "fake"
 host = "192.168.1.229"         # esphome only
 expected_name = "stereo-ir"    # esphome only
-press_gap_ms = 300             # idle time after each press; IR timing test sets the real value
+press_gap_ms = 100             # idle time after each press; measured: 100 ok, 75 = held key (TEST_RESULTS.md)
 chunk_presses = 4              # presses per transmit call; bounds cancel latency
 timeout_s = 5.0                # margin on top of each chunk's air time
 

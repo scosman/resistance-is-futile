@@ -51,3 +51,21 @@ The jack marked 2 on the transceiver is emitter 2 in software (`--emitter 2`).
 ### Decision (for now)
 
 LED only: `ir.lirc.emitters = "1"`. It is the only path that wakes the amp, it does every code tested, and one transmitter never sends a frame twice. If the LED turns out unreliable, see the emitter split in [`BACKLOG.md`](BACKLOG.md).
+
+## Press gap (L2, `stereo ir test-volume`, USB/LED, 2026-11-30)
+
+Each run: zone on, -40 dB preset, then the pattern. A press is ~154 ms of frames (N, I, N); the gap is the idle time after it.
+
+| Gap | Zone | Pattern | Expected | Display |
+| --- | --- | --- | --- | --- |
+| 300 ms | main | up × 20 | -30.0 | -30.0 |
+| 150 ms | main | up × 20 | -30.0 | -30.0 |
+| 75 ms | main | up × 20 | -30.0 | **-8.5** (held key: the amp accelerated, 63 steps for 20 presses) |
+| 100 ms | main | up × 20, 4 runs | -30.0 | -30.0 (4 of 4) |
+| 100 ms | main | reverse × 20 | -35.0 | -35.0 |
+| 100 ms | main | down × 20 | -50.0 | -50.0 |
+| 100 ms | zone2 | up × 10 | -30.0 | -30.0 |
+
+Result: `ir.press_gap_ms = 100`. A 4-press chunk is now about 1 s.
+
+- A too-short gap doesn't lose presses: the amp sees a held key and accelerates (3.15× the climb at 75 ms). `test-volume`'s cap check allows for only 2× (see [`BACKLOG.md`](BACKLOG.md)).
