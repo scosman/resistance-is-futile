@@ -73,3 +73,12 @@ Result: `ir.press_gap_ms = 100`. A 4-press chunk is now about 1 s.
 ## Settle delay (L2, `stereo ir test-settle`, USB/LED, 2026-11-30)
 
 Main from standby (Zone 2 off), 20 volume ups every 500 ms from -40 dB: the display ended at -36.0 dB, so the first 12 were ignored: **~6 s settle**, the same as the bench test. `amp.settle_s = 7.0` stays (1 s margin).
+
+## AirPlay, Option 1 layout A (L2, 2026-11-30)
+
+X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both zones (Zone 2 = main - 11.5 dB).
+
+- **Start from standby, state unknown (slow path):** works, audio plays. MAIN_ON, 7 s settle, ZONE2_ON, CD in both zones, -40 dB preset in both, then steps to the phone's level in alternating chunks of 4 (main -47.5, Zone 2 -59 for a ~30% phone volume). Stream AAC 48 kHz, output 48000/S24_3LE.
+- **Fix (HA button, paused):** -40 dB preset in both zones, then steps to the AirPlay level; display matched exactly (main -52.0, Zone 2 -64 for AirPlay -22.2).
+- Fix while *playing* only drops (floor anchor when below every preset), so after a manual dial turn *up* it can't realign; pause first, then Fix.
+- Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
