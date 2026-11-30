@@ -66,9 +66,9 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
    runuser -u stereo -- stereo serial listen --seconds 20
    ```
    (user turns the knob, presses Zone 2 on/off on the remote)
-4. Real formats: compare every line seen in L0/L1 with `protocol.parse`; any mismatch → fix the parser and its golden test, commit, re-run.
-5. `runuser -u stereo -- stereo serial test-power` (from standby): record time to `PWON` and to the first answered `MV?`; set `amp.serial.settle_s` in `config/common.toml` if it differs from 4.0.
-6. `runuser -u stereo -- stereo serial test-volume --zone both`: the user confirms each display value; record latencies.
+4. Real formats: compare every line seen in L0/L1 with `protocol.parse` (the `stereo serial` tools print how each received line parses; `(not parsed)` marks the lines it ignores); any mismatch → fix the parser and its golden test, commit, re-run.
+5. `runuser -u stereo -- stereo serial test-power` (from standby; it refuses if the amp answers `PWON`): record time to `PWON` and to the first answered `MV?`; set `amp.serial.settle_s` in `config/common.toml` if it differs from 4.0.
+6. `runuser -u stereo -- stereo serial test-volume --zone both` (amp on with both zones on, e.g. `stereo serial send Z2ON`; the tool refuses otherwise): jumps -50, -40, -60, -45 dB per zone, holding 2 s after each (`--hold-s`); the user confirms each display value; record latencies.
 7. Unplug/replug the FTDI on the host while `stereo serial listen` runs: expect `link down`, then `link up` within ~2 s of replug, no container restart.
 
 ## L2: the full app on serial (`config/live.toml` only)

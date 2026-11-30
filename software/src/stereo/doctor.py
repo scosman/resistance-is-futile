@@ -3,14 +3,17 @@ operations). Every external check is injected, so the logic is tested without th
 """
 
 import asyncio
+import errno
 import os
 import re
+import stat
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from irtx.model import CheckStatus, Health
 
+from stereo.amp.factory import FAKE_DEVICE
 from stereo.config import AUDIO_PATH_B_OUTPUT, Config
 from stereo.receivers.shairport_conf import AUDIO_PATH_B_SLAVES
 
@@ -30,6 +33,13 @@ type Check = Callable[[], Awaitable[str | None]]
 """A network check: None if fine, else the problem."""
 type LircHealth = Callable[[], Health]
 """irtx's LIRC device checks (blocking: run in a thread)."""
+type SerialProbe = Callable[[], Awaitable[str | None]]
+"""Opens the serial port and asks `PW?`: the `PWON`/`PWSTANDBY` reply, or None if there is
+none. Raises if the port won't open."""
+type Stat = Callable[[str], os.stat_result]
+
+USB_SERIAL_MAJOR = 188
+"""ttyUSB devices (fixed, unlike the lirc major)."""
 
 
 @dataclass(frozen=True)
@@ -69,9 +79,12 @@ async def run_checks(
     lirc_health: LircHealth,
     check_mqtt: Check,
     check_homebridge: Check,
+    probe_serial: SerialProbe,
+    stat_path: Stat = os.stat,
 ) -> list[CheckResult]:
     """`check_ir` is the ESP32 connection, used with `ir.transport = "esphome"`; `lirc_health`
-    with `"lirc"`."""
+    with `"lirc"`; `probe_serial` with `amp.driver = "serial"`."""
+    running = await unit_active(runner, "stereo")
     results = [
         check_env(env),
         await check_version(
@@ -83,11 +96,18 @@ async def run_checks(
         await check_version(runner, "nqptp", ["nqptp", "-V"], (NQPTP_VERSION, SMI)),
         await check_units(runner, ["nqptp", "avahi-daemon"]),
         await check_outputs(runner, cfg),
-        *await check_ir_transport(cfg, check_ir, lirc_health),
+        *await check_amp(
+            cfg,
+            runner,
+            check_ir,
+            lirc_health,
+            probe_serial,
+            service_running=running,
+            stat_path=stat_path,
+        ),
         await _network("MQTT login", check_mqtt),
         await _network("Homebridge REST", check_homebridge),
     ]
-    running = await unit_active(runner, "stereo")
     if running:
         results += [await check_advertising(runner, cfg), await check_nqptp_order(runner)]
     else:
@@ -195,19 +215,111 @@ async def check_nqptp_order(runner: Runner) -> CheckResult:
     return CheckResult("NQPTP start order", "ok")
 
 
+async def check_amp(
+    cfg: Config,
+    runner: Runner,
+    esphome: Check,
+    lirc_health: LircHealth,
+    probe_serial: SerialProbe,
+    *,
+    service_running: bool,
+    stat_path: Stat = os.stat,
+) -> list[CheckResult]:
+    """The active driver's link to the amp: the IR transmitter, or the serial port."""
+    if cfg.amp.driver == "serial":
+        return [
+            CheckResult("IR transmitter", "skip", 'amp.driver is "serial"'),
+            *await check_serial(
+                cfg, runner, probe_serial, service_running=service_running, stat_path=stat_path
+            ),
+        ]
+    return await check_ir_transport(cfg, esphome, lirc_health)
+
+
 async def check_ir_transport(
     cfg: Config, esphome: Check, lirc_health: LircHealth
 ) -> list[CheckResult]:
-    if cfg.ir is None or cfg.amp.driver == "serial":
-        # The serial checks come with the serial tools; the IR transmitter isn't used.
-        return [CheckResult("IR transmitter", "skip", 'amp.driver is "serial"')]
-    match cfg.ir.transport:
+    match cfg.require_ir().transport:
         case "esphome":
             return [await _network("ESP32 (send_raw)", esphome)]
         case "lirc":
             return lirc_results(await asyncio.to_thread(lirc_health))
         case "fake":
             return [CheckResult("IR transmitter", "skip", 'ir.transport is "fake"')]
+
+
+async def check_serial(
+    cfg: Config,
+    runner: Runner,
+    probe: SerialProbe,
+    *,
+    service_running: bool,
+    stat_path: Stat = os.stat,
+) -> list[CheckResult]:
+    """The node, the service user's access, then (unless the service holds the port) that it
+    opens and the amp answers `PW?`. Stops at the first failure."""
+    device = cfg.amp.serial.device
+    if device == FAKE_DEVICE:
+        return [CheckResult("serial device", "skip", 'amp.serial.device is "fake"')]
+    try:
+        st = stat_path(device)
+    except FileNotFoundError:
+        return [
+            CheckResult(
+                "serial device",
+                "fail",
+                f"{device} missing: set up the host (proxmox/serial) and plug in the FTDI "
+                "adapter; see README",
+            )
+        ]
+    except OSError as e:
+        return [CheckResult("serial device", "fail", f"{device}: {e.strerror}")]
+    if not stat.S_ISCHR(st.st_mode) or os.major(st.st_rdev) != USB_SERIAL_MAJOR:
+        return [CheckResult("serial device", "fail", f"{device} is not a USB serial device")]
+    node = f"{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}"
+    results = [CheckResult("serial device", "ok", f"{device} ({node})")]
+    access = ["test", "-r", device, "-a", "-w", device]
+    if os.geteuid() == 0:
+        access = ["runuser", "-u", SERVICE_USER, "--", *access]
+    code, _ = await runner(access)
+    if code != 0:
+        results.append(
+            CheckResult(
+                "serial access",
+                "fail",
+                f"the {SERVICE_USER} user can't read and write {device}: re-run install.sh "
+                "(dialout group), check the host node's owner",
+            )
+        )
+        return results
+    results.append(CheckResult("serial access", "ok", f"{SERVICE_USER} can read and write"))
+    if service_running:
+        reason = "stereo.service is running (it holds the port)"
+        return [
+            *results,
+            CheckResult("serial port", "skip", reason),
+            CheckResult("amp answers PW?", "skip", reason),
+        ]
+    try:
+        reply = await probe()
+    except Exception as e:
+        detail = str(e) or type(e).__name__
+        if isinstance(e, OSError) and e.errno == errno.ENXIO:
+            detail += " (the FTDI adapter is unplugged)"
+        results.append(CheckResult("serial port", "fail", detail))
+        return results
+    results.append(CheckResult("serial port", "ok", "opens"))
+    if reply is None:
+        results.append(
+            CheckResult(
+                "amp answers PW?",
+                "warn",
+                "no reply: amp in standby (can't answer), unplugged, or TX/RX swapped",
+            )
+        )
+    else:
+        results.append(CheckResult("amp answers PW?", "ok", reply))
+    return results
 
 
 _LIRC_STATUS: dict[CheckStatus, Status] = {

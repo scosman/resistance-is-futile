@@ -1,0 +1,9 @@
+# Pulled in by 70-stereo-denon-serial.rules each time the adapter appears. A unit rather than
+# udev RUN: at coldplug the root filesystem may not be writable yet, and this unit's default
+# dependencies wait for local filesystems.
+[Unit]
+Description=stereo: container device node for the Denon serial adapter
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/stereo-denon-serial-node

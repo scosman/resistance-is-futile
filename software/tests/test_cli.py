@@ -134,7 +134,13 @@ def test_force_runs_while_the_service_runs_and_reminds_to_fix(service: dict[str,
 
 def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run_checks(cfg: object, env: object, **checks: object) -> list[CheckResult]:
-        assert set(checks) == {"check_ir", "lirc_health", "check_mqtt", "check_homebridge"}
+        assert set(checks) == {
+            "check_ir",
+            "lirc_health",
+            "check_mqtt",
+            "check_homebridge",
+            "probe_serial",
+        }
         return [CheckResult(".env", "ok"), CheckResult("nqptp", "fail", "not installed")]
 
     monkeypatch.setattr(cli, "run_checks", run_checks)
@@ -194,3 +200,102 @@ def test_lirc_without_a_device_says_why(tmp_path: Path, monkeypatch: pytest.Monk
     assert result.exit_code == 1
     assert f"LIRC transmitter not ready: device: {missing} does not exist" in result.output
     assert not (tmp_path / "state.json").exists()
+
+
+# --- serial tools --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def serial_toml(tmp_path: Path) -> Path:
+    """Option 1 on the serial driver, with the fake amp and short timeouts."""
+    path = tmp_path / "serial.toml"
+    path.write_text(
+        f'include = "{OPTION1}"\n[amp]\ndriver = "serial"\n'
+        '[amp.serial]\ndevice = "fake"\nreply_timeout_s = 0.05\nz2_collect_ms = 50\n'
+    )
+    return path
+
+
+def test_serial_send_on_the_fake(serial_toml: Path) -> None:
+    result = runner.invoke(
+        cli.app, ["serial", "send", "PWON", "--wait-ms", "100", "--config", str(serial_toml)]
+    )
+    assert result.exit_code == 0, result.output
+    lines = [line.split("  ", 1)[1] for line in result.output.splitlines() if line[0] == "+"]
+    assert lines == [
+        "link up",
+        "tx  PWON",
+        "rx  PWON  power on",
+        "rx  ZMON  main on",
+        "rx  MUOFF  main mute off",
+        "rx  PSFRONT A  (not parsed)",
+    ]
+    assert "fake amp: on" in result.output
+
+
+def test_serial_query_on_the_fake_in_standby(serial_toml: Path) -> None:
+    result = runner.invoke(cli.app, ["serial", "query", "--config", str(serial_toml)])
+    assert result.exit_code == 0, result.output
+    assert "amp: no reply to PW?" in result.output
+    assert "main: off, input unknown, level unknown" in result.output
+    assert "fake amp: standby" in result.output
+
+
+def test_serial_device_overrides_the_config() -> None:
+    """Under the IR driver too: the tools read [amp.serial] whatever amp.driver says."""
+    args = ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", OPTION1]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert "no reply within 10 ms" in result.output and "fake amp: standby" in result.output
+
+
+def test_serial_guard_only_under_the_serial_driver(
+    service: dict[str, bool], serial_toml: Path
+) -> None:
+    service["active"] = True
+    ir = runner.invoke(
+        cli.app,
+        ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", OPTION1],
+    )
+    assert ir.exit_code == 0, ir.output  # the IR service doesn't hold the port
+    args = ["serial", "send", "PW?", "--wait-ms", "10", "--config", str(serial_toml)]
+    refused = runner.invoke(cli.app, args)
+    assert refused.exit_code == 1 and "stereo.service is active" in refused.output
+    forced = runner.invoke(cli.app, [*args, "--force"])
+    assert forced.exit_code == 0, forced.output
+    assert "--force: the service holds the port" in forced.output
+
+
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["set", "main", "-5"], "main: -5.0 dB is above the cap (-7.5 dB)"),
+        (["set", "zone2", "-40.5"], "not a whole dB"),
+        (["send", "MV80"], "above the cap"),
+        (["test-volume", "--zone", "main", "--pattern", "-50,-20"], "pass --allow-above"),
+        (["test-volume", "--pattern", "soft"], "--pattern must be dB values"),
+    ],
+)
+def test_serial_refusals_exit_1(serial_toml: Path, args: list[str], error: str) -> None:
+    result = runner.invoke(cli.app, ["serial", *args, "--config", str(serial_toml)])
+    assert result.exit_code == 1, result.output
+    assert "error: " in result.output and error in result.output
+    assert "tx  " not in result.output and "fake amp" not in result.output
+
+
+def test_serial_set_negative_level(serial_toml: Path) -> None:
+    result = runner.invoke(
+        cli.app, ["serial", "set", "main", "-40.5", "--config", str(serial_toml)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "tx  MV395" in result.output  # the fake is in standby: no confirmation
+    assert "main -40.5 dB (MV395): not confirmed (queried: no reply)" in result.output
+
+
+def test_serial_open_failure_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.serial_tools, "OPEN_TIMEOUT_S", 0.1)
+    missing = tmp_path / "denon-serial"
+    args = ["serial", "query", "--device", str(missing), "--config", OPTION1]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 1
+    assert "error: can't open the serial port: FileNotFoundError" in result.output

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# (Re)creates /var/lib/stereo-serial/denon-serial with the adapter's current major:minor, owned
+# by the stereo container's root:dialout, mode 0660. The container binds the directory at
+# /dev/stereo-serial/, so a replug (even onto another ttyUSBn) needs no container restart.
+#
+# Host ids 100000:100020 are container root:dialout (uid 0, gid 20) under the stereo container's
+# idmap (lxc.idmap u 0 100000 65536 / g 0 100000 29, see create-container.sh).
+# Not under /dev (devtmpfs zeroes a removed node) and not under /run (mounted nodev).
+# Idempotent; installed to /usr/local/sbin by install-host.sh, run by
+# stereo-denon-serial-node.service on every plug.
+set -euo pipefail
+dir=/var/lib/stereo-serial
+node=$(readlink -f /dev/denon-serial) || exit 0
+[[ -c $node ]] || exit 0
+major=$((16#$(stat -c %t "$node")))
+minor=$((16#$(stat -c %T "$node")))
+install -d -m 0755 "$dir"
+tmp="$dir/.denon-serial.new"
+rm -f "$tmp"
+mknod -m 0660 "$tmp" c "$major" "$minor"
+chown 100000:100020 "$tmp"
+mv -f "$tmp" "$dir/denon-serial"

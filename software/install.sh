@@ -131,7 +131,8 @@ create_users() {
     useradd --system --user-group --no-create-home --home-dir /var/lib/stereo \
       --shell /usr/sbin/nologin stereo
   fi
-  usermod -a -G audio stereo
+  # audio: the DACs; dialout: the Denon serial adapter (/dev/stereo-serial/denon-serial).
+  usermod -a -G audio,dialout stereo
 }
 
 check_repo_readable() {

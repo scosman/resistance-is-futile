@@ -94,6 +94,11 @@ class DenonLink:
     def connected(self) -> bool:
         return self._writer is not None
 
+    @property
+    def problem(self) -> str | None:
+        """Why the last open failed, until one succeeds."""
+        return self._last_error
+
     def subscribe(self, on_line: LineHandler, on_state: StateHandler) -> None:
         self._on_line, self._on_state = on_line, on_state
 

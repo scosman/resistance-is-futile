@@ -1,7 +1,8 @@
-"""The `stereo` command: the service, its status, doctor and the IR bench tools."""
+"""The `stereo` command: the service, its status, doctor and the IR and serial bench tools."""
 
 import asyncio
-from collections.abc import AsyncIterator, Collection, Sequence
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -11,6 +12,7 @@ import typer
 from irtx.backends.lirc import LircTransmitter
 from irtx.model import Health
 
+from stereo.amp.factory import serial_link
 from stereo.amp.model import ZoneId, level_to_db
 from stereo.app import App, Paths, serve
 from stereo.clock import RealClock
@@ -32,6 +34,8 @@ from stereo.ir.lirc import LircTransport
 from stereo.ir.tools import ToolError
 from stereo.ir.transport import EsphomeTransport, IrError, IrTransport
 from stereo.logs import setup_logging
+from stereo.serial import tools as serial_tools
+from stereo.serial.fake import FakeLink
 
 ENV_FILE = SOFTWARE_ROOT / ".env"
 CONNECT_TIMEOUT_S = 15.0
@@ -43,6 +47,13 @@ ir_app = typer.Typer(
     "to run while stereo.service is active (unless --force; press Fix afterwards).",
 )
 app.add_typer(ir_app, name="ir")
+serial_app = typer.Typer(
+    no_args_is_help=True,
+    help="Serial bench tools for the Denon's UART ([amp.serial], whatever amp.driver says). "
+    'With amp.driver = "serial" the service holds the port, so they refuse to run while '
+    "stereo.service is active (unless --force).",
+)
+app.add_typer(serial_app, name="serial")
 
 ConfigOpt = Annotated[
     Path | None,
@@ -57,6 +68,11 @@ TransportOpt = Annotated[
     typer.Option("--transport", help="Default: ir.transport from the config."),
 ]
 ForceOpt = Annotated[bool, typer.Option("--force", help="Run even while stereo.service is active.")]
+DeviceOpt = Annotated[
+    str | None,
+    typer.Option("--device", help='Default: amp.serial.device; "fake" is an in-process model amp.'),
+]
+SerialZoneArg = Annotated[ZoneId, typer.Argument(help="main or zone2.")]
 
 
 def _load(config: Path | None) -> tuple[Config, dict[str, str]]:
@@ -140,6 +156,7 @@ def doctor(config: ConfigOpt = None) -> None:
             lirc_health=lambda: _lirc_health(cfg),
             check_mqtt=lambda: _check_mqtt(cfg, secrets),
             check_homebridge=lambda: _check_homebridge(cfg, secrets),
+            probe_serial=lambda: serial_tools.probe_power(cfg.amp.serial),
         )
     )
     lines, ok = report(results)
@@ -249,13 +266,17 @@ async def _tool_transport(
     yield fake, amp
 
 
-def _guard(force: bool) -> None:
-    if not asyncio.run(unit_active(run_command, "stereo")):
+FIX_AFTERWARDS = 'press "Fix stereo volume" in Home Assistant afterwards.'
+
+
+def _guard(force: bool, *, when: bool = True, forced: str = FIX_AFTERWARDS) -> None:
+    """Refuse while `stereo.service` is active (if `when`), unless `force`; then say `forced`."""
+    if not when or not asyncio.run(unit_active(run_command, "stereo")):
         return
     if not force:
         typer.echo("stereo.service is active: stop it first, or pass --force", err=True)
         raise typer.Exit(1)
-    typer.echo('--force: press "Fix stereo volume" in Home Assistant afterwards.')
+    typer.echo(f"--force: {forced}")
 
 
 class _SendTracker:
@@ -423,3 +444,150 @@ def ir_decode(
         raise typer.Exit(1) from None
     for line in lines:
         typer.echo(line)
+
+
+# --- serial tools --------------------------------------------------------------------------
+
+
+def _load_serial(config: Path | None, device: str | None, force: bool) -> Config:
+    """The config with `--device` applied; guarded only under the serial driver, where the
+    service holds the port."""
+    cfg, _ = _load(config)
+    _guard(
+        force,
+        when=cfg.amp.driver == "serial",
+        forced="the service holds the port, so this may not open it. Press "
+        '"Fix stereo volume" in Home Assistant afterwards if it did.',
+    )
+    setup_logging(dev=False)
+    # The bench prints every line and link change itself.
+    logging.getLogger("stereo.serial").setLevel(logging.WARNING)
+    if device is None:
+        return cfg
+    s = cfg.amp.serial.model_copy(update={"device": device})
+    return cfg.model_copy(update={"amp": cfg.amp.model_copy(update={"serial": s})})
+
+
+def _run_bench(
+    cfg: Config, body: Callable[[serial_tools.Bench], Awaitable[object]], *, raw: bool = False
+) -> None:
+    """`body(bench)` on the configured port; the tools check what they send before the port
+    opens. With the fake device the model amp's state is printed afterwards."""
+
+    async def main() -> None:
+        clock = RealClock()
+        link = serial_link(cfg, clock)
+        bench = serial_tools.Bench(
+            link, clock, typer.echo, min_gap_ms=cfg.amp.serial.min_gap_ms, raw=raw
+        )
+        try:
+            await body(bench)
+        finally:
+            await bench.close()
+        if isinstance(link, FakeLink):
+            for line in serial_tools.describe_fake(link.model):
+                typer.echo(line)
+
+    try:
+        asyncio.run(main())
+    except serial_tools.ToolError as e:
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(1) from None
+    except KeyboardInterrupt:
+        pass
+
+
+@serial_app.command("listen")
+def serial_listen(
+    seconds: Annotated[
+        float | None, typer.Option("--seconds", min=0, help="Default: until Ctrl-C.")
+    ] = None,
+    device: DeviceOpt = None,
+    force: ForceOpt = False,
+    config: ConfigOpt = None,
+) -> None:
+    """Print every line the amp sends (time, text, bytes, how it parses); sends nothing."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(cfg, lambda bench: serial_tools.listen(bench, seconds), raw=True)
+
+
+@serial_app.command("send", context_settings={"ignore_unknown_options": True})
+def serial_send(
+    cmd: Annotated[str, typer.Argument(help="Raw command, e.g. PW? or ZMON (CR is appended).")],
+    wait_ms: Annotated[int, typer.Option("--wait-ms", min=0)] = 500,
+    device: DeviceOpt = None,
+    force: ForceOpt = False,
+    config: ConfigOpt = None,
+) -> None:
+    """Send one raw command and print what comes back. Level sets above the cap are refused."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(cfg, lambda bench: serial_tools.send(bench, cfg, cmd, wait_ms))
+
+
+@serial_app.command("query")
+def serial_query(
+    device: DeviceOpt = None, force: ForceOpt = False, config: ConfigOpt = None
+) -> None:
+    """Read and print the amp's full state (the service's startup read)."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(cfg, lambda bench: serial_tools.query(bench, cfg))
+
+
+@serial_app.command("set", context_settings={"ignore_unknown_options": True})
+def serial_set(
+    zone: SerialZoneArg,
+    db: Annotated[float, typer.Argument(help="Exact level in dB, e.g. -40 or -40.5 (main).")],
+    device: DeviceOpt = None,
+    force: ForceOpt = False,
+    config: ConfigOpt = None,
+) -> None:
+    """Set one exact level (never above the zone's cap) and print the time to confirmation."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(cfg, lambda bench: serial_tools.set_level(bench, cfg, zone, db))
+
+
+ZONE_CHOICES: dict[str, tuple[ZoneId, ...]] = {
+    "main": (ZoneId.MAIN,),
+    "zone2": (ZoneId.ZONE2,),
+    "both": (ZoneId.MAIN, ZoneId.ZONE2),
+}
+
+
+@serial_app.command("test-volume")
+def serial_test_volume(
+    zone: Annotated[Literal["main", "zone2", "both"], typer.Option("--zone")] = "both",
+    pattern: Annotated[
+        str, typer.Option("--pattern", help="dB levels, comma separated.")
+    ] = "-50,-40,-60,-45",
+    allow_above: Annotated[
+        bool, typer.Option("--allow-above", help="Allow levels above -30 dB (never the cap).")
+    ] = False,
+    hold_s: Annotated[
+        float, typer.Option("--hold-s", min=0, help="Pause after each jump to read the display.")
+    ] = 2.0,
+    device: DeviceOpt = None,
+    force: ForceOpt = False,
+    config: ConfigOpt = None,
+) -> None:
+    """Exact-level jumps per zone, with each one's confirmation latency; check the display."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(
+        cfg,
+        lambda bench: serial_tools.test_volume(
+            bench,
+            cfg,
+            ZONE_CHOICES[zone],
+            serial_tools.parse_pattern(pattern),
+            allow_above=allow_above,
+            hold_s=hold_s,
+        ),
+    )
+
+
+@serial_app.command("test-power")
+def serial_test_power(
+    device: DeviceOpt = None, force: ForceOpt = False, config: ConfigOpt = None
+) -> None:
+    """From standby: wake the amp, measure the settle (first answered MV?), then standby."""
+    cfg = _load_serial(config, device, force)
+    _run_bench(cfg, lambda bench: serial_tools.test_power(bench, cfg))

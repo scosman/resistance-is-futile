@@ -15,24 +15,35 @@
 # (see the README). For an existing container, run ../irtx/deploy/host/install-host.sh,
 # then ../irtx/deploy/lxc/lirc-passthrough.sh CTID and pct reboot CTID.
 #
+# --serial sets up the FTDI USB-TTL adapter for the Denon serial driver (amp.driver = "serial"):
+# the /dev/denon-serial udev symlink on the host and a container node at
+# /dev/stereo-serial/denon-serial that survives unplug and replug. It runs the scripts in
+# serial/: serial/host/install-host.sh needs the adapter plugged in, or --serial-number X (its
+# USB serial, from `udevadm info -q property -n /dev/ttyUSB0 | grep ID_SERIAL_SHORT`). For an
+# existing container, run serial/host/install-host.sh, then serial/lxc/serial-passthrough.sh
+# CTID and pct reboot CTID (once).
+#
 # Options: --bridge (vmbr0) --storage (local-lvm) --disk-gb (8) --memory-mb (1024) --cores (2)
 #          --hostname (stereo) --template <volid> (default: newest local debian-13-standard)
 #          --ssh-key <public key file> (root login over SSH; otherwise use `pct enter`)
 set -euo pipefail
 
-ctid="" ip="" gw="" extra_nics=0 lirc=0
-irtx_deploy="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../irtx/deploy"
+ctid="" ip="" gw="" extra_nics=0 lirc=0 serial=0 serial_number=""
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+irtx_deploy="$here/../irtx/deploy"
+serial_deploy="$here/serial"
 bridge=vmbr0 storage=local-lvm disk_gb=8 memory_mb=1024 cores=2 hostname=stereo
 template="" ssh_key=""
 
 die() { printf 'create-container.sh: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; }
 
 while (($#)); do
   opt=$1
   case "$opt" in
     -h | --help) usage; exit 0 ;;
     --lirc) lirc=1; shift; continue ;;
+    --serial) serial=1; shift; continue ;;
   esac
   (($# >= 2)) || die "$opt needs a value"
   val=$2
@@ -50,6 +61,7 @@ while (($#)); do
     --hostname) hostname=$val ;;
     --template) template=$val ;;
     --ssh-key) ssh_key=$val ;;
+    --serial-number) serial_number=$val ;;
     *) die "unknown option: $opt (see --help)" ;;
   esac
 done
@@ -58,6 +70,7 @@ done
 [[ "$ip" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)/([0-9]+)$ ]] || die "--ip must look like A.B.C.D/24"
 net_prefix=${BASH_REMATCH[1]} host_octet=${BASH_REMATCH[2]} mask=${BASH_REMATCH[3]}
 [[ "$extra_nics" =~ ^[0-9]+$ ]] || die "--extra-nics must be a number"
+[[ -z "$serial_number" ]] || ((serial)) || die "--serial-number needs --serial"
 ((host_octet + extra_nics <= 254)) || die "not enough addresses after $ip for $extra_nics NICs"
 [[ -z "$ssh_key" || -r "$ssh_key" ]] || die "can't read $ssh_key"
 command -v pct >/dev/null || die "run this on the Proxmox host (pct not found)"
@@ -73,6 +86,14 @@ if ((lirc)); then
     die "--lirc: no /dev/lirc-mce; plug in the transceiver (lsusb -d 0471:0815), re-run"
 fi
 
+if ((serial)); then
+  [[ -x "$serial_deploy/host/install-host.sh" ]] || die "--serial needs $serial_deploy"
+  # Without the adapter it dies unless --serial-number names it: the node appears on its plug.
+  serial_args=()
+  [[ -z "$serial_number" ]] || serial_args=(--serial-number "$serial_number")
+  "$serial_deploy/host/install-host.sh" "${serial_args[@]}"
+fi
+
 if [[ -z "$template" ]]; then
   name="$(pveam list local | awk '{print $1}' | grep -o 'debian-13-standard_[^ ]*' | sort -V |
     tail -n1 || true)"
@@ -86,7 +107,9 @@ if [[ -z "$template" ]]; then
   template="local:vztmpl/$name"
 fi
 
-# Container gid 29 (audio) maps to host gid 29, the owner of /dev/snd/*.
+# Container gid 29 (audio) maps to host gid 29, the owner of /dev/snd/*. The rest map to
+# 100000 + id: serial/host/stereo-denon-serial-node relies on that (host gid 100020 is the
+# container's dialout, gid 20, under "g 0 100000 29").
 grep -qx 'root:29:1' /etc/subgid || echo 'root:29:1' >>/etc/subgid
 
 nets=(--net0 "name=eth0,bridge=$bridge,ip=$ip,gw=$gw,type=veth")
@@ -112,6 +135,9 @@ EOF
 
 if ((lirc)); then
   "$irtx_deploy/lxc/lirc-passthrough.sh" "$ctid"
+fi
+if ((serial)); then
+  "$serial_deploy/lxc/serial-passthrough.sh" "$ctid"
 fi
 
 pct start "$ctid"
