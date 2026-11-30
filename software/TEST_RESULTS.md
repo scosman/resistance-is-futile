@@ -81,4 +81,5 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 - **Start from standby, state unknown (slow path):** works, audio plays. MAIN_ON, 7 s settle, ZONE2_ON, CD in both zones, -40 dB preset in both, then steps to the phone's level in alternating chunks of 4 (main -47.5, Zone 2 -59 for a ~30% phone volume). Stream AAC 48 kHz, output 48000/S24_3LE.
 - **Fix (HA button, paused):** -40 dB preset in both zones, then steps to the AirPlay level; display matched exactly (main -52.0, Zone 2 -64 for AirPlay -22.2).
 - Fix while *playing* only drops (floor anchor when below every preset), so after a manual dial turn *up* it can't realign; pause first, then Fix.
+- **Amp setting needed:** main had no sound on CD because a digital input was assigned to CD (the selector showed "DIGITAL"); Zone 2 always plays analog. Fixed on the amp: Input Setup → Digital In Assign → CD = OFF. Required for audio path A.
 - Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
