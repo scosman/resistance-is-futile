@@ -20,7 +20,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - Proxmox host "cellar": MacBookPro14,3 (15-inch 2017), kernel 6.17.2-1-pve, no built-in optical. Fallbacks: built-in jack (Cirrus CS8409, may need out-of-tree `snd_hda_macbookpro`), Radeon HDMI audio via USB-C adapter.
 - DAC: Sound Blaster X-Fi HD USB (optical + line out). Many spare USB DACs available.
 - Denon AVR-888: main zone = JBL L82s, fed by optical. Zone 2 = Dali Oberons (probably powered by the Denon via amp assign; confirm), must be fed by an analog input (Zone 2 can't play digital sources).
-- Outdoor: vintage amp on a Home Assistant smart plug, fed by a DAC's line out; its volume knob stays fixed.
+- Outdoor: vintage amp on a Home Assistant smart plug, fed by a DAC's line out; its volume knob stays fixed. Note (live stage, 2026-11-29): the plug is a TP-Link in Homebridge (`TplinkSmarthome`), not in Home Assistant, so `plug_entity` doesn't exist yet; the outdoor target is deferred (see implementation_plan.md).
 - IR: existing ESP32 (ESPHome) IR blaster taped to the Denon's front, reflashed once with thin firmware (below).
 - Home Assistant OS runs on the same Proxmox host (another container). Mosquitto broker app installed in HA (2026-11-29). Remaining one-time steps: enable HA's MQTT integration (if not already prompted) and create a dedicated HA user for `stereo`.
 
