@@ -123,7 +123,7 @@ def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> Non
     result = runner.invoke(cli.app, ["doctor", "--config", OPTION1])
     assert result.exit_code == 1
     assert "ok    .env\nFAIL  nqptp: not installed\neffective config:\n" in result.output
-    assert '"plug_accessory": "OUTDOOR_PLUG_UNIQUE_ID"' in result.output
+    assert '"plug_accessory": "091918d409a58c740e4a0658255838d327d09c4bcfa9a8590e4e73ee1994966e"' in result.output
     bad = runner.invoke(cli.app, ["doctor", "--config", "/nonexistent.toml"])
     assert bad.exit_code == 1 and bad.output.startswith("FAIL  config:")
 

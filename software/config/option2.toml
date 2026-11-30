@@ -28,6 +28,6 @@ kind = "outdoor"
 port = 7002
 device_id = "0x02A1B2C3D4E2"
 output = "hw:CARD=OUTDOOR,DEV=0"
-plug_accessory = "OUTDOOR_PLUG_UNIQUE_ID"  # Homebridge uniqueId (GET /api/accessories)
+plug_accessory = "091918d409a58c740e4a0658255838d327d09c4bcfa9a8590e4e73ee1994966e"  # Homebridge uniqueId: TP-Link HS103 "Outdoor speakers" ("Plug 2")
 volume_max_db = -10            # whole dB; shairport software volume cap
 volume_range_db = 50
