@@ -7,7 +7,7 @@ Findings from the live stage (L1–L3 in [`specs/projects/ir_poc/implementation_
 - Proxmox host `cellar`, kernel 6.17.2-1-pve. Container 120 (`stereo`, Debian 13.1) at 192.168.1.37, made with `create-container.sh --lirc`. HA at 192.168.1.31.
 - `install.sh`: NQPTP 1.2.9, shairport-sync 5.6.3 (AirPlay 2, smi11).
 - `stereo doctor` clean, with the service running too (AirPlay advertising, NQPTP start order).
-- Config `config/live.toml`: Option 1 without the outdoor target, AirPlay name "New Stereo" while the old system still uses "Stereo".
+- Config `config/live.toml`: Option 1 without the outdoor target, AirPlay name "New Stereo" while the old system still used "Stereo"; renamed to "Stereo" on 2026-11-29 (the new system is in use).
 - Outdoor target deferred: no outdoor DAC plugged in yet, and the plug is a TP-Link in Homebridge, not in HA.
 - X-Fi HD is ALSA card `HD` (`hw:CARD=HD,DEV=0..2`). Container root can't open `/dev/snd` (unmapped host owner), the `stereo` user (audio group) can; `stereo doctor` now checks outputs as that user.
 - HA shows the "Stereo" MQTT device with all 11 entities once HA's MQTT integration is added.
