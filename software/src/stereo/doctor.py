@@ -3,6 +3,7 @@ operations). Every external check is injected, so the logic is tested without th
 """
 
 import asyncio
+import os
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -18,6 +19,9 @@ NQPTP_VERSION = "1.2.9"
 SMI = "smi11"
 """NQPTP shared-memory interface; a mismatch makes shairport-sync exit at startup."""
 REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD", "HA_TOKEN")
+SERVICE_USER = "stereo"
+"""Owner of stereo.service. Container root can't open /dev/snd (its host owner is unmapped),
+so the audio check runs as this user, who is in the audio group."""
 
 type Status = Literal["ok", "warn", "fail", "skip"]
 type Runner = Callable[[Sequence[str]], Awaitable[tuple[int, str]]]
@@ -136,7 +140,10 @@ def output_devices(cfg: Config) -> list[str]:
 
 
 async def check_outputs(runner: Runner, cfg: Config) -> CheckResult:
-    code, out = await runner(["aplay", "-L"])
+    args = ["aplay", "-L"]
+    if os.geteuid() == 0:
+        args = ["runuser", "-u", SERVICE_USER, "--", *args]
+    code, out = await runner(args)
     if code != 0:
         return CheckResult("audio outputs", "fail", f"aplay -L failed: {out.strip()[:80]}")
     listed = {line.strip() for line in out.splitlines()}

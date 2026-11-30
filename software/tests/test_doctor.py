@@ -165,3 +165,13 @@ async def test_run_command() -> None:
     assert await doctor.run_command(["sh", "-c", "echo hi; exit 3"]) == (3, "hi\n")
     assert (await doctor.run_command(["no-such-program-here"]))[0] == 127
     assert (await doctor.run_command(["sleep", "5"], timeout_s=0.05))[0] == 124
+
+
+async def test_audio_outputs_run_as_the_service_user_under_root(
+    cfg: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(doctor.os, "geteuid", lambda: 0)
+    runner = Runner()
+    runner.script["runuser -u stereo -- aplay -L"] = runner.script.pop("aplay -L")
+    result = await doctor.check_outputs(runner, cfg)
+    assert result.status == "ok", result
