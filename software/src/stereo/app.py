@@ -4,11 +4,11 @@ Wiring order (each step needs the one before):
 
 1. HA bridge subscriptions, then the MQTT task (the state load may need the retained copy).
 2. `StateStore.load()`: `state.json`, else retained `stereo/state` (3 s), else unknown.
-3. IR transport (`ir.transport`: ESP32, LIRC or fake) → `IrAmpDriver` (believed state
-   from 2) → `AmpReconciler`.
+3. The amp (`make_amp`: over IR, the transport `ir.transport` names, with the believed state
+   from 2); its callbacks reach the Controller and the bridge.
 4. `OutdoorController`, then the `Controller` (status → bridge), then HA commands → Controller.
 5. `ReceiverSupervisor` (events → Controller, `default_airplay_volume` from the Controller).
-6. Transport started, then the reconciler, Controller, outdoor and supervisor tasks.
+6. Amp started (`amp.start()`), then the amp, Controller, outdoor and supervisor tasks.
 
 Every task runs under a watcher: a crash is logged with the task's name and traceback, and a
 task that returns while the service isn't stopping counts as a crash. Either stops the whole
@@ -19,14 +19,13 @@ import asyncio
 import logging
 import signal
 from collections.abc import Coroutine, Mapping
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from stereo.amp.ir_driver import IrAmpDriver, initial_state
-from stereo.amp.model import AmpState, ZoneId
-from stereo.amp.reconciler import AmpReconciler
+from stereo.amp.amp import Amp, AmpCallbacks
+from stereo.amp.button import ButtonAmp
+from stereo.amp.factory import make_amp
 from stereo.clock import Clock, RealClock
 from stereo.config import SOFTWARE_ROOT, Config, Secrets
 from stereo.control.controller import Controller
@@ -34,9 +33,7 @@ from stereo.control.store import StateStore
 from stereo.ha.bridge import HaBridge
 from stereo.ha.mqtt import AiomqttClient, MqttClient, MqttStateMirror
 from stereo.homebridge import HomebridgeRest
-from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, FakeZoneState
-from stereo.ir.lirc import LircTransport
-from stereo.ir.transport import EsphomeTransport, IrTransport
+from stereo.ir.fake import FakeDenonAmp
 from stereo.outdoor import OutdoorController, PlugSwitch
 from stereo.receivers.supervisor import ReceiverSupervisor
 
@@ -117,41 +114,34 @@ class App:
         bridge = HaBridge(cfg, self._mqtt)
         bridge.start()
         store = StateStore(self._paths.state_file, clock, MqttStateMirror(self._mqtt, clock))
-        transport: IrTransport | None = None
+        amp: Amp | None = None
         tasks: list[asyncio.Task[None]] = []
         try:
             async with asyncio.TaskGroup() as tg:
                 tasks.append(self._spawn(tg, "mqtt", self._mqtt.run()))
                 saved = await store.load()
-                amp_state = initial_state(cfg.amp, saved.zones if saved else None)
-
-                def on_ir_connection(connected: bool) -> None:
-                    reconciler.on_connection(connected)
-                    bridge.on_ir_connection(connected)
-
-                transport = self._transport(amp_state, on_ir_connection)
-                driver = IrAmpDriver(
-                    transport,
-                    cfg.amp,
-                    cfg.ir,
+                amp = make_amp(
+                    cfg,
+                    self._secrets,
                     clock,
-                    amp_state,
-                    on_change=lambda state: controller.on_amp_state(state),
+                    saved.zones if saved else None,
+                    AmpCallbacks(
+                        on_change=lambda state: controller.on_amp_state(state),
+                        on_external=lambda zone, z: controller.on_amp_external(zone, z),
+                        on_job_done=lambda job, outcome: controller.on_job_done(job, outcome),
+                        on_connection=bridge.on_ir_connection,
+                    ),
                 )
-                reconciler = AmpReconciler(
-                    driver,
-                    clock,
-                    debounce_s=cfg.schedule.debounce_ms / 1000,
-                    on_job_done=lambda job, outcome: controller.on_job_done(job, outcome),
-                )
+                if isinstance(amp, ButtonAmp):
+                    self.fake_amp = amp.fake_amp
                 outdoor = OutdoorController(
                     cfg.targets, self._plug, clock, standby_delay_s=cfg.schedule.standby_delay_s
                 )
                 controller = Controller(
                     cfg,
-                    reconciler,
+                    amp,
                     clock,
-                    amp_state=driver.state,
+                    amp_state=amp.state,
                     saved=saved,
                     store=store,
                     outdoor=outdoor,
@@ -168,9 +158,9 @@ class App:
                     clock,
                     dev=self._dev,
                 )
-                await transport.start()
+                await amp.start()
                 tasks += [
-                    self._spawn(tg, "reconciler", reconciler.run()),
+                    self._spawn(tg, "amp", amp.run()),
                     self._spawn(tg, "controller", controller.run()),
                     self._spawn(tg, "outdoor", outdoor.run()),
                     self._spawn(tg, "receivers", supervisor.run()),
@@ -187,9 +177,8 @@ class App:
                     task.cancel()
         finally:
             store.flush()
-            if transport is not None:
-                with suppress(Exception):
-                    await transport.stop()
+            if amp is not None:
+                await amp.stop()
             if self._rest is not None:
                 await self._rest.aclose()
         log.info("stopped")
@@ -208,31 +197,6 @@ class App:
                 raise TaskFailed(name)
 
         return tg.create_task(watched(), name=name)
-
-    def _transport(self, believed: AmpState, on_connection: Any) -> IrTransport:
-        cfg = self._cfg
-        if cfg.ir.transport == "esphome":
-            return EsphomeTransport(
-                cfg.ir.host,
-                cfg.ir.expected_name,
-                self._secrets.esphome_noise_psk,
-                cfg.ir.timeout_s,
-                on_connection,
-            )
-        if cfg.ir.transport == "lirc":
-            return LircTransport(cfg.ir.lirc.settings(), cfg.ir.timeout_s, on_connection)
-        self.fake_amp = FakeDenonAmp(FakeAmpConfig.from_amp_config(cfg.amp), _fake_zones(believed))
-        log.warning("IR transport is fake: no IR is sent")
-        return FakeIrTransport(self.fake_amp, self._clock, on_connection=on_connection)
-
-
-def _fake_zones(believed: AmpState) -> dict[ZoneId, FakeZoneState]:
-    """The model amp starts inside what is believed (the quietest believed level), so a
-    `--dev` restart carries on consistently."""
-    return {
-        zone: FakeZoneState(on=z.on is True, input=z.input, level=z.level.lo)
-        for zone, z in believed.zones.items()
-    }
 
 
 async def serve(app: App) -> int:

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
+from stereo.amp.button import ir_transport
 from stereo.amp.ir_driver import initial_state
 from stereo.amp.model import ZoneId
 from stereo.app import App, Paths, serve
@@ -279,6 +280,6 @@ async def test_transport_chosen_by_config(
 ) -> None:
     rig = AppRig(make_config(option1_data, tmp_path), tmp_path, FakeBroker())
     cfg = rig.cfg.model_copy(update={"ir": rig.cfg.ir.model_copy(update={"transport": transport})})
-    app = App(cfg, Secrets(), rig.paths, mqtt=FakeMqttClient(FakeBroker()), plug=rig.rest)
-    assert isinstance(app._transport(initial_state(cfg.amp), lambda up: None), kind)
+    make = ir_transport(cfg, None, FakeClock(), initial_state(cfg.amp))
+    assert isinstance(make(lambda up: None), kind)
     await rig.rest.aclose()

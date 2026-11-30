@@ -1,8 +1,8 @@
 """Controller test rig: the whole policy stack in virtual time.
 
-Controller → AmpReconciler → IrAmpDriver → FakeIrTransport → FakeDenonAmp, plus the state
-store (real files, fake MQTT mirror) and the outdoor controller (fake plug), all on one
-FakeClock. Built on the Phase 3 amp rig, whose checks (real level inside the believed range,
+Controller → ButtonAmp (AmpReconciler → IrAmpDriver → FakeIrTransport → FakeDenonAmp), plus
+the state store (real files, fake MQTT mirror) and the outdoor controller (fake plug), all on
+one FakeClock. Built on the Phase 3 amp rig, whose checks (real level inside the believed range,
 never above the cap, anchors never jump loud) run on every press.
 """
 
@@ -92,7 +92,10 @@ class ControllerRig:
             zones=zones,
             believed=lambda amp: initial_state(cfg.amp, saved.zones if saved else None),
             presets_work=presets_work,
+            button=True,
         )
+        assert self.amp_rig.button is not None
+        self.amp = self.amp_rig.button
         self.clock = self.amp_rig.clock
         self.mirror = mirror or FakeMirror()
         self.store = StateStore(state_dir / "state.json", self.clock, self.mirror)
@@ -104,9 +107,9 @@ class ControllerRig:
         self.statuses: list[ControllerStatus] = []
         self.controller = Controller(
             cfg,
-            self.amp_rig.rec,
+            self.amp,
             self.clock,
-            amp_state=self.amp_rig.driver.state,
+            amp_state=self.amp.state,
             saved=saved,
             store=self.store,
             outdoor=self.outdoor,
@@ -115,13 +118,13 @@ class ControllerRig:
         self.amp_rig.amp_listener = self.controller.on_amp_state
         self.amp_rig.job_listener = self.controller.on_job_done
         self.pushed: list[tuple[ZoneId, ZoneDesired, bool]] = []
-        set_desired = self.amp_rig.rec.set_desired
+        set_desired = self.amp.set_desired
 
         def recorded(zone: ZoneId, d: ZoneDesired, *, playing: bool) -> None:
             self.pushed.append((zone, d, playing))
             set_desired(zone, d, playing=playing)
 
-        self.amp_rig.rec.set_desired = recorded  # type: ignore[method-assign]
+        self.amp.set_desired = recorded  # type: ignore[method-assign]
         self.tasks: list[asyncio.Task[None]] = []
 
     async def start(self) -> ControllerRig:

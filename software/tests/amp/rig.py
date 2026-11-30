@@ -1,6 +1,7 @@
 """Test rig: the amp stack in virtual time.
 
-AmpReconciler → IrAmpDriver → FakeIrTransport → FakeDenonAmp, all on one FakeClock.
+AmpReconciler → IrAmpDriver → FakeIrTransport → FakeDenonAmp, all on one FakeClock. With
+`button=True` the same stack is built and driven through `ButtonAmp` (the `Amp` interface).
 """
 
 import asyncio
@@ -10,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from stereo.amp.amp import AmpCallbacks
+from stereo.amp.button import ButtonAmp
 from stereo.amp.ir_driver import IrAmpDriver
 from stereo.amp.model import SAFE_LEVEL, AmpState, LevelRange, ZoneDesired, ZoneId, ZoneState
 from stereo.amp.reconciler import AmpReconciler, Job, JobOutcome
@@ -82,6 +85,7 @@ class Rig:
         zones: Mapping[ZoneId, FakeZoneState] | None = None,
         believed: Callable[[FakeDenonAmp], AmpState] = believed_from,
         presets_work: bool = True,
+        button: bool = False,
     ) -> None:
         self.cfg = cfg
         self.clock = FakeClock()
@@ -117,24 +121,10 @@ class Rig:
                 )
 
         self.amp.press = checked_press  # type: ignore[method-assign]
-        self.transport = FakeIrTransport(
-            self.amp, self.clock, on_connection=lambda c: self.rec.on_connection(c)
-        )
-        send = self.transport.send
-
-        async def recorded_send(timings: Sequence[int], carrier_hz: int) -> None:
-            self._playing_at_send = {zone: self.rec.playing(zone) for zone in ZoneId}
-            self._unknown_at_send = {
-                zone: self.driver.state.zones[zone].level == self.driver.caps(zone).unknown_range()
-                for zone in ZoneId
-            }
-            await send(timings, carrier_hz)
-
-        self.transport.send = recorded_send  # type: ignore[method-assign]
         self.changes: list[AmpState] = []
         self.amp_listener: Callable[[AmpState], None] | None = None
         """Also told of every believed-state change (a Controller on top of the rig)."""
-        self.job_listener: Callable[[Job, JobOutcome], None] | None = None
+        self.job_listener: Callable[[Any, JobOutcome], None] | None = None
 
         def changed(state: AmpState) -> None:
             self.changes.append(state)
@@ -146,22 +136,65 @@ class Rig:
             if self.job_listener is not None:
                 self.job_listener(job, outcome)
 
-        self.driver = IrAmpDriver(
-            self.transport, cfg.amp, cfg.ir, self.clock, believed(self.amp), changed
-        )
         self.jobs: list[tuple[Job, JobOutcome]] = []
-        self.rec = AmpReconciler(
-            self.driver,
-            self.clock,
-            debounce_s=cfg.schedule.debounce_ms / 1000,
-            on_job_done=job_done,
-        )
+        self.connections: list[bool] = []
+        """With `button=True`: what reached `on_connection`."""
+        self.externals: list[tuple[ZoneId, ZoneState]] = []
+        self.button: ButtonAmp | None = None
+        self.transport: FakeIrTransport
+        self.driver: IrAmpDriver
+        self.rec: AmpReconciler
+        if button:
+            self.button = ButtonAmp(
+                cfg,
+                self.clock,
+                believed(self.amp),
+                AmpCallbacks(
+                    on_change=changed,
+                    on_external=lambda zone, z: self.externals.append((zone, z)),
+                    on_job_done=job_done,
+                    on_connection=self.connections.append,
+                ),
+                make_transport=self._make_transport,
+            )
+            self.driver, self.rec = self.button.driver, self.button.reconciler
+        else:
+            self._make_transport(lambda c: self.rec.on_connection(c))
+            self.driver = IrAmpDriver(
+                self.transport, cfg.amp, cfg.ir, self.clock, believed(self.amp), changed
+            )
+            self.rec = AmpReconciler(
+                self.driver,
+                self.clock,
+                debounce_s=cfg.schedule.debounce_ms / 1000,
+                on_job_done=job_done,
+            )
         self.task: asyncio.Task[None] | None = None
 
+    def _make_transport(self, on_connection: Callable[[bool], None]) -> FakeIrTransport:
+        self.transport = FakeIrTransport(self.amp, self.clock, on_connection=on_connection)
+        send = self.transport.send
+
+        async def recorded_send(timings: Sequence[int], carrier_hz: int) -> None:
+            self._playing_at_send = {zone: self.rec.playing(zone) for zone in ZoneId}
+            self._unknown_at_send = {
+                zone: self.driver.state.zones[zone].level == self.driver.caps(zone).unknown_range()
+                for zone in ZoneId
+            }
+            await send(timings, carrier_hz)
+
+        self.transport.send = recorded_send  # type: ignore[method-assign]
+        return self.transport
+
     async def start(self, *, connected: bool = True) -> Rig:
-        if connected:
-            await self.transport.start()
-        self.task = asyncio.create_task(self.rec.run())
+        if self.button is not None:
+            if connected:
+                await self.button.start()
+            self.task = asyncio.create_task(self.button.run())
+        else:
+            if connected:
+                await self.transport.start()
+            self.task = asyncio.create_task(self.rec.run())
         await self.clock.settle()
         return self
 
@@ -208,7 +241,8 @@ class Rig:
     def want(
         self, zone: ZoneId, *, on: bool = True, input: str = "cd", level: int, playing: bool = True
     ) -> None:
-        self.rec.set_desired(zone, ZoneDesired(on, input, level), playing=playing)
+        target = self.button or self.rec
+        target.set_desired(zone, ZoneDesired(on, input, level), playing=playing)
 
     def sent(self) -> list[tuple[str, int]]:
         """(command, presses) per send, in order."""
