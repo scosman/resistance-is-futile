@@ -38,8 +38,8 @@ The jack marked 2 on the transceiver is emitter 2 in software (`--emitter 2`).
 
 | Code | Path A: cable in REMOTE CONTROL IN (emitter 2) | Path B: LED on the front IR window (emitter 1) |
 | --- | --- | --- |
-| MAIN_VOL_DOWN / MAIN_VOL_UP | works, 38 kHz and unmodulated | |
-| ZONE2_ON / ZONE2_OFF | works | |
+| MAIN_VOL_DOWN / MAIN_VOL_UP | works, 38 kHz and unmodulated | works |
+| ZONE2_ON / ZONE2_OFF | works | works |
 | MAIN_OFF | works | works |
 | POWER_OFF | works | |
 | MAIN_ON from standby | **ignored** (38 kHz and unmodulated) | works |
@@ -50,4 +50,4 @@ The jack marked 2 on the transceiver is emitter 2 in software (`--emitter 2`).
 
 ### Decision (for now)
 
-LED only: `ir.lirc.emitters = "1"`. It is the only path that wakes the amp, and one transmitter never sends a frame twice. Not yet tested on the LED: volume up/down and Zone 2 on/off. If the LED is unreliable for those, see the emitter split in [`BACKLOG.md`](BACKLOG.md).
+LED only: `ir.lirc.emitters = "1"`. It is the only path that wakes the amp, it does every code tested, and one transmitter never sends a frame twice. If the LED turns out unreliable, see the emitter split in [`BACKLOG.md`](BACKLOG.md).
