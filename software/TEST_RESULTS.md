@@ -91,16 +91,16 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 
 ### Now playing and control from other devices (2026-11-30)
 
-shairport-sync can't pass now-playing info or control to devices other than the sender (unknown part of the AirPlay 2 protocol; [discussion #2181](https://github.com/mikebrady/shairport-sync/discussions/2181), [#2262](https://github.com/mikebrady/shairport-sync/discussions/2262)). The old Belkin (certified) could.
+shairport-sync can't pass now-playing info or control to devices other than the sender (unknown part of the AirPlay 2 protocol; [discussion #2181](https://github.com/mikebrady/shairport-sync/discussions/2181), [#2262](https://github.com/mikebrady/shairport-sync/discussions/2262)). In practice that changes nothing here: the old Belkin (certified) gives the same results from the Mac (old macOS).
 
 | Sender | Controller | Result |
 | --- | --- | --- |
 | Mac | the Mac (Control Center) | works |
-| Mac | iPhone (Home app, Control Center, lock screen) | nothing shows |
+| Mac | iPhone (Home app, Control Center, lock screen) | nothing shows (same on the Belkin) |
 | HomePod ("Hey Siri, play X on Stereo") | iPhone | works: art, controls |
 | any | Home app tile | no title, art or state (known, cosmetic) |
 
-The usual flow (Siri on a HomePod, then the iPhone as the remote) works: the iPhone controls the HomePod, which is the sender.
+The usual flow (Siri on a HomePod, then the iPhone as the remote) works: the iPhone controls the HomePod, which is the sender. Not a blocker.
 
 ## ESP32: out (2026-11-30)
 
