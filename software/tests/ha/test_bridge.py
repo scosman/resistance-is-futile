@@ -1,0 +1,156 @@
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from stereo.amp.model import AmpState, LevelRange, ZoneId, ZoneState
+from stereo.config import Config, validate_config
+from stereo.control.controller import ControllerStatus
+from stereo.events import HaCommand
+from stereo.ha.bridge import HaBridge, discovery, state_payloads
+from stereo.ha.mqtt import FakeBroker, FakeMqttClient
+
+GOLDEN = Path(__file__).parent / "golden"
+MAIN, ZONE2 = ZoneId.MAIN, ZoneId.ZONE2
+
+
+@pytest.fixture
+def cfg(option1_data: dict[str, Any]) -> Config:
+    return validate_config(option1_data, "option1")
+
+
+def status(
+    main: ZoneState | None = None, *, record_on: bool = False, playing: bool = False
+) -> ControllerStatus:
+    return ControllerStatus(
+        amp=AmpState(
+            {
+                MAIN: main or ZoneState(True, "cd", LevelRange.at(-75)),
+                ZONE2: ZoneState(None, None, LevelRange(-140, 36)),
+            }
+        ),
+        record_on=record_on,
+        record_volume_pct=50.0,
+        playing={"stereo": playing, "outdoor": False},
+    )
+
+
+def test_discovery_golden(cfg: Config) -> None:
+    text = json.dumps(discovery(cfg), indent=1, sort_keys=True) + "\n"
+    path = GOLDEN / "discovery_option1.json"
+    if os.environ.get("UPDATE_GOLDEN"):
+        path.write_text(text)
+    assert text == path.read_text(), "discovery differs (UPDATE_GOLDEN=1 rewrites it)"
+
+
+def test_state_payloads(cfg: Config) -> None:
+    assert state_payloads(cfg, None, ir_connected=False) == {"stereo/ir_connected": "OFF"}
+    states = state_payloads(cfg, status(record_on=True, playing=True), ir_connected=True)
+    assert states == {
+        "stereo/ir_connected": "ON",
+        "stereo/record": "ON",
+        "stereo/main/pct": "50.0",
+        "stereo/main/db": '{"db": -37.5, "exact": true, "lo_db": -37.5, "hi_db": -37.5}',
+        "stereo/main/on": "ON",
+        "stereo/main/input": "cd",
+        "stereo/zone2/db": '{"db": null, "exact": false, "lo_db": -70.0, "hi_db": 18.0}',
+        "stereo/zone2/on": "None",
+        "stereo/zone2/input": "None",
+        "stereo/target/stereo/playing": "ON",
+        "stereo/target/outdoor/playing": "OFF",
+    }
+
+
+class Rig:
+    def __init__(self, cfg: Config) -> None:
+        self.broker = FakeBroker()
+        self.client = FakeMqttClient(self.broker)
+        self.bridge = HaBridge(cfg, self.client)
+        self.posted: list[HaCommand] = []
+        self.bridge.start()
+
+    def attach(self) -> Rig:
+        self.bridge.attach(self.posted.append)
+        return self
+
+    def publishes(self) -> list[str]:
+        return [m.topic for m in self.broker.log]
+
+
+def test_publishes_discovery_and_state_on_connect_and_only_changes_after(cfg: Config) -> None:
+    rig = Rig(cfg)
+    rig.bridge.on_status(status())  # while down: kept for the connect
+    assert rig.broker.log == []
+    rig.client.set_connected(True)
+    configs = [m for m in rig.broker.log if m.topic.endswith("/config")]
+    assert len(configs) == len(discovery(cfg)) and all(m.retain for m in configs)
+    assert rig.broker.retained["stereo/main/on"] == "ON"
+    assert rig.broker.retained["stereo/ir_connected"] == "OFF"
+
+    before = len(rig.broker.log)
+    rig.bridge.on_status(status())
+    assert len(rig.broker.log) == before
+    rig.bridge.on_status(status(ZoneState(False, "cd", LevelRange.at(-75))))
+    rig.bridge.on_ir_connection(True)
+    assert rig.publishes()[before:] == ["stereo/main/on", "stereo/ir_connected"]
+
+    rig.client.set_connected(False)
+    rig.client.set_connected(True)
+    assert rig.broker.published("stereo/main/db")[-1].startswith('{"db": -37.5')
+    assert len(rig.broker.published("stereo/main/db")) == 2  # republished on reconnect
+
+
+def test_commands_go_to_the_controller(cfg: Config) -> None:
+    rig = Rig(cfg).attach()
+    rig.client.set_connected(True)
+    rig.broker.publish("stereo/cmd/fix", "PRESS")
+    rig.broker.publish("stereo/cmd/record", "ON")
+    rig.broker.publish("stereo/cmd/record", "off")
+    rig.broker.publish("stereo/cmd/record_volume", "42.5")
+    assert rig.posted == [
+        HaCommand("fix_volume"),
+        HaCommand("record_player", on=True),
+        HaCommand("record_player", on=False),
+        HaCommand("record_volume", pct=42.5),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("topic", "payload"),
+    [
+        ("stereo/cmd/record", "maybe"),
+        ("stereo/cmd/record_volume", "abc"),
+        ("stereo/cmd/record_volume", "nan"),
+        ("stereo/cmd/record_volume", "150"),
+        ("stereo/cmd/record_volume", "-1"),
+        ("stereo/cmd/record_volume", ""),
+    ],
+)
+def test_bad_commands_are_dropped(
+    cfg: Config, topic: str, payload: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = Rig(cfg).attach()
+    rig.client.set_connected(True)
+    with caplog.at_level(logging.WARNING):
+        rig.broker.publish(topic, payload)
+    assert rig.posted == []
+    assert "bad HA command dropped" in caplog.text
+
+
+def test_retained_commands_never_replay(cfg: Config) -> None:
+    rig = Rig(cfg).attach()
+    rig.broker.publish("stereo/cmd/record", "ON", retain=True)
+    rig.broker.publish("stereo/cmd/fix", "PRESS", retain=True)
+    rig.client.set_connected(True)
+    assert rig.posted == []
+
+
+def test_commands_before_attach_are_dropped(cfg: Config) -> None:
+    rig = Rig(cfg)
+    rig.client.set_connected(True)
+    rig.broker.publish("stereo/cmd/fix", "PRESS")
+    rig.attach()
+    assert rig.posted == []

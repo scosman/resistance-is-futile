@@ -1,1 +1,9 @@
 .specs_skill_state/
+__pycache__/
+.state/
+.run/
+.env
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage

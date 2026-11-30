@@ -1,0 +1,63 @@
+# Shared by option1.toml and option2.toml (each has `include = "common.toml"`).
+# Values from the bench test (stereo_v2/docs/bench_ir_presets.md); IR gap and settle are
+# refined by `stereo ir test-volume` / `stereo ir test-settle` in the live stage.
+
+[amp]
+driver = "ir"
+settle_s = 7.0                 # wait after standby -> on; measured ~6 s (bench and live), 1 s margin
+power_on_level = "last"        # documents the amp setting this design assumes
+
+[amp.zones.main]
+step = 1                       # half-dB per press (0.5 dB)
+min_db = -67.5                 # "0%": AirPlay -30 (and mute) maps here
+cap_db = -7.5                  # "100%": AirPlay 0 maps here; nothing ever exceeds it. Old system's 100% was -9.5
+anchor = "preset"              # "preset" | "floor"; bench: presets work
+presets_db = [-20.0, -40.0]    # usable anchors; 0 dB deliberately excluded
+floor_db = -80.5               # level after stepping down past the bottom ("---"), bench test
+range_presses = 200            # presses guaranteed to reach the floor from the top
+airplay_input = "dvd"          # input the main zone uses for AirPlay (Option 2: optical)
+
+[amp.zones.zone2]
+step = 2                       # half-dB per press (1 dB)
+min_db = -70.0                 # "0%" (Zone 2 bottom is -70)
+cap_db = -19.0                 # "100%"; old system's 100% was -21
+anchor = "preset"              # bench: Zone 2 presets work
+presets_db = [-20.0, -40.0]
+floor_db = -70.0
+range_presses = 100
+airplay_input = "cd"
+
+[ir]
+transport = "lirc"             # "lirc" (MCE USB transceiver) | "esphome" (ESP32) | "fake"
+host = "192.168.1.229"         # esphome only
+expected_name = "stereo-ir"    # esphome only
+press_gap_ms = 100             # idle time after each press; measured: 100 ok, 75 = held key (TEST_RESULTS.md)
+chunk_presses = 1              # presses per transmit call; 1 = re-read the target after every press
+timeout_s = 5.0                # margin on top of each chunk's air time
+
+[ir.lirc]                      # lirc only; irtx defaults except emitters
+# device = "/dev/lirc-mce"     # default: /dev/lirc-mce (udev symlink), else first /dev/lircN that can send
+emitters = "1"                 # "1" | "2" | "both": emitter jack(s); 1 = LED on the front IR window (TEST_RESULTS.md)
+max_timings = 1023             # per write (odd); kernel limit, measured on mceusb
+max_send_duration_us = 500000  # air time per write; kernel limit, measured; 0 = no limit
+max_space_us = 0               # longer spaces are timed in software; 0 = no limit (measured)
+
+[record_player]
+input = "phono"
+zones = ["main"]
+auto_off_h = 4.0
+
+[schedule]
+standby_delay_s = 300
+nightly_reset = "04:00"        # local time; "" disables
+debounce_ms = 200
+
+[network]
+layout = "ports"               # "ports" (A: one IP, port per target) | "nics" (B: one NIC per target)
+address = "192.168.1.37"       # container IP (layout A)
+
+[ha]
+url = "http://192.168.1.31:8123"
+mqtt_host = "192.168.1.31"
+mqtt_port = 1883
+discovery_prefix = "homeassistant"

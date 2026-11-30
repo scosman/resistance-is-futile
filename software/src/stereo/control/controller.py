@@ -1,0 +1,476 @@
+"""`Controller`: the single owner of policy state.
+
+Consumes one queue of receiver events, HA commands and timer events. Every handler is
+synchronous: it updates the state, recomputes what each zone should be doing and tells the
+reconciler, so each event is handled atomically.
+
+Ownership: a zone has at most one owner, an AirPlay target (`"airplay:<key>"`) or the record
+player. It is desired on while it has an owner. A zone without one is desired off at the
+AirPlay input and its resume level (`last_level`), which is exactly what the standby repair
+restores: the reconciler's repair contract (controller.md, RepairJob) is that while a repair
+runs, the zone's desired state holds what it restores and `playing` is false; the repair powers
+the zone on and off itself and is dropped when `playing` turns true.
+
+`last_level[zone]` is the zone's level target. It follows the owning target's AirPlay volume
+(through the curve; Option 1 Zone 2 at the configured offset from main), and the Record Volume
+slider sets main's, whoever owns it, until the next AirPlay volume event.
+
+Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
+releases or repairs it. A held zone whose believed state is fully known starts with desired =
+believed, so maintenance (Fix) has a level to return to.
+"""
+
+import asyncio
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from stereo.amp.model import AmpState, Level, ZoneDesired, ZoneId
+from stereo.amp.reconciler import AmpReconciler, FixJob, Job, JobOutcome, NightlyJob, RepairJob
+from stereo.clock import Clock
+from stereo.config import Config
+from stereo.control.curve import VolumeCurve, valid_airplay_db
+from stereo.control.scheduler import Timers, next_daily
+from stereo.control.store import SavedState, StateStore
+from stereo.events import Event, HaCommand, ReceiverEvent, TimerEvent
+from stereo.outdoor import OutdoorController
+
+log = logging.getLogger("stereo.control")
+
+RECORD = "record"
+"""Owner value for the record player (target owners are "airplay:<key>")."""
+_AIRPLAY = "airplay:"
+_AUTO_OFF = "record_auto_off"
+_NIGHTLY = "nightly"
+_NIGHTLY_REARM_AFTER = timedelta(minutes=1)
+"""After a nightly fire, the next is armed from a minute later, so a wall clock that lags the
+monotonic one can't make the same 04:00 fire twice."""
+
+
+@dataclass
+class TargetState:
+    active: bool = False
+    """Between active_start and active_end."""
+    paused: bool = False
+    airplay_db: float | None = None
+    """Latest receiver volume (persisted)."""
+
+    @property
+    def playing(self) -> bool:
+        return self.active and not self.paused
+
+
+@dataclass(frozen=True)
+class ControllerStatus:
+    """What Home Assistant shows."""
+
+    amp: AmpState
+    record_on: bool
+    record_volume_pct: float
+    """Main's level target on the Record Volume slider's scale."""
+    playing: Mapping[str, bool]
+    """Per target key."""
+
+
+def _standby(zone: ZoneId) -> tuple[str, ZoneId]:
+    return ("standby", zone)
+
+
+class Controller:
+    def __init__(
+        self,
+        cfg: Config,
+        reconciler: AmpReconciler,
+        clock: Clock,
+        *,
+        amp_state: AmpState,
+        saved: SavedState | None,
+        store: StateStore | None = None,
+        outdoor: OutdoorController | None = None,
+        on_status: Callable[[ControllerStatus], None] | None = None,
+    ) -> None:
+        self._cfg = cfg
+        self._rec = reconciler
+        self._clock = clock
+        self._amp = amp_state
+        self._store = store
+        self._outdoor = outdoor
+        self._on_status = on_status or (lambda status: None)
+        self._queue: asyncio.Queue[Event] = asyncio.Queue()
+        self._timers = Timers(clock)
+        self._curves = {zone: VolumeCurve.for_zone(z) for zone, z in cfg.amp.zones.items()}
+        saved_db = saved.airplay_db if saved else {}
+        self._targets = {t.key: TargetState(airplay_db=saved_db.get(t.key)) for t in cfg.targets}
+        self._owner: dict[ZoneId, str | None] = dict.fromkeys(ZoneId)
+        self._last_level = {zone: self._startup_level(zone, saved) for zone in ZoneId}
+        self._record_on = saved.record_on if saved else False
+        self._record_since = saved.record_since if saved and saved.record_on else None
+        self._last_nightly = saved.last_nightly if saved else None
+        self._held = set(ZoneId)
+        self._pushed: dict[ZoneId, tuple[ZoneDesired, bool]] = {}
+        self._jobs: list[Job] = []
+        self._status: ControllerStatus | None = None
+        self._started = False
+
+    def _startup_level(self, zone: ZoneId, saved: SavedState | None) -> Level:
+        curve = self._curves[zone]
+        if saved is not None and zone in saved.last_level:
+            return curve.clamp(saved.last_level[zone])
+        believed = self._amp.zones[zone].level
+        return curve.clamp(believed.lo) if believed.exact else curve.min_level
+
+    # --- public --------------------------------------------------------------------------
+
+    def post(self, event: Event) -> None:
+        self._queue.put_nowait(event)
+
+    async def run(self) -> None:
+        self.start()
+        while True:
+            event = await self._queue.get()
+            try:
+                self.handle(event)
+            except Exception:
+                log.exception("controller stopped", extra={"event": event})
+                raise
+
+    def start(self) -> None:
+        """Startup (controller.md): targets inactive, zones believed on get standby timers,
+        the record player continues with its original `since`, nothing is sent."""
+        if self._started:
+            return
+        self._started = True
+        if self._record_on:
+            self._record_since = self._record_since or self._clock.now()
+            for zone in self._cfg.record_player.zones:
+                self._owner[zone] = RECORD
+            self._arm_auto_off()
+        for zone, z in self._amp.zones.items():
+            if z.on is not None and z.input is not None and z.level.exact:
+                desired = ZoneDesired(z.on, z.input, z.level.lo)
+                self._push(zone, desired, playing=self._owner[zone] == RECORD)
+            if z.on is True and self._owner[zone] != RECORD:
+                self._arm_standby(zone)
+        self._arm_nightly(self._clock.now())
+        if self._outdoor is not None:
+            self._outdoor.start()
+        log.info("controller started", extra={"held": ",".join(sorted(self._held))})
+        self._changed()
+
+    def handle(self, event: Event) -> None:
+        if not self._started:
+            raise RuntimeError("Controller.start() first")
+        match event:
+            case ReceiverEvent():
+                self._on_receiver(event)
+            case HaCommand():
+                self._on_command(event)
+            case TimerEvent():
+                self._on_timer(event)
+        self._sync()
+        self._changed()
+
+    def on_amp_state(self, state: AmpState) -> None:
+        """The driver's `on_change`."""
+        self._amp = state
+        self._changed()
+
+    def on_job_done(self, job: Job, outcome: JobOutcome) -> None:
+        """The reconciler's `on_job_done`."""
+        for i, pending in enumerate(self._jobs):
+            if pending is job:
+                del self._jobs[i]
+                break
+        if isinstance(job, NightlyJob) and outcome == "done":
+            self._last_nightly = self._clock.now().date()
+            log.info("nightly reset done")
+        self._changed()
+
+    def airplay_db(self, target: str) -> float | None:
+        """A target's last receiver volume (its `default_airplay_volume` at the next spawn)."""
+        return self._targets[target].airplay_db
+
+    @property
+    def status(self) -> ControllerStatus:
+        return ControllerStatus(
+            amp=self._amp,
+            record_on=self._record_on,
+            record_volume_pct=self._curves[ZoneId.MAIN].to_pct(self._last_level[ZoneId.MAIN]),
+            playing={key: t.playing for key, t in self._targets.items()},
+        )
+
+    # --- receiver events ---------------------------------------------------------------
+
+    def _on_receiver(self, e: ReceiverEvent) -> None:
+        t = self._targets.get(e.target)
+        if t is None:
+            log.warning("event for an unknown target", extra={"target": e.target})
+            return
+        log.debug("receiver event", extra={"target": e.target, "kind": e.kind})
+        was_playing = t.playing
+        match e.kind:
+            case "volume":
+                if not valid_airplay_db(e.airplay_db):
+                    log.warning("bad volume dropped", extra={"target": e.target})
+                    return
+                t.airplay_db = e.airplay_db
+            case "active_start" | "resume":
+                # A resume implies a session even if its active_start was missed (controller.md:
+                # either one takes the zones); otherwise the zones would be owned, not playing,
+                # and have no standby timer.
+                t.active, t.paused = True, False
+            case "pause":
+                t.paused = True
+            case "active_end" | "process_exited":
+                t.active, t.paused = False, False
+            case "process_started":
+                pass
+        if self._cfg.target(e.target).kind == "outdoor":
+            if self._outdoor is not None:
+                self._outdoor.handle(e)
+            return
+        owned = [zone for zone in ZoneId if self._owner[zone] == _AIRPLAY + e.target]
+        match e.kind:
+            case "active_start" | "resume":
+                self._start_playing(e.target, preempt_record=not was_playing)
+            case "pause" | "active_end" | "process_exited":
+                for zone in owned:
+                    self._arm_standby(zone)
+            case "volume":
+                for zone in owned:
+                    self._follow_volume(e.target, zone)
+
+    def _start_playing(self, key: str, *, preempt_record: bool) -> None:
+        """Only a real start (the target wasn't playing) preempts the record player:
+        shairport-sync also sends a resume after a flush (seek, track skip), and skipping a
+        track on the Zone 2 stream must not switch the record player off."""
+        zones = self._cfg.target(key).zones
+        record_zones = set(self._cfg.record_player.zones)
+        if preempt_record and self._record_on and set(zones) & record_zones:
+            log.info("AirPlay start preempts the record player", extra={"target": key})
+            self._record_off()  # `key` is playing, so it re-owns the zones it drives
+        for zone in zones:
+            if self._owner[zone] != RECORD:
+                self._take(zone, _AIRPLAY + key)
+
+    def _follow_volume(self, key: str, zone: ZoneId) -> None:
+        level = self._airplay_level(key, zone)
+        if level is not None:
+            self._last_level[zone] = level
+
+    def _airplay_level(self, key: str, zone: ZoneId) -> Level | None:
+        db = self._targets[key].airplay_db
+        if db is None:
+            return None
+        offset_db = self._cfg.target(key).zone2_offset_db
+        if zone == ZoneId.ZONE2 and offset_db is not None:
+            main = self._curves[ZoneId.MAIN].from_airplay(db)
+            return self._curves[ZoneId.ZONE2].offset(main, offset_db)
+        return self._curves[zone].from_airplay(db)
+
+    # --- HA commands ---------------------------------------------------------------------
+
+    def _on_command(self, cmd: HaCommand) -> None:
+        log.info("HA command", extra={"kind": cmd.kind, "on": cmd.on, "pct": cmd.pct})
+        match cmd.kind:
+            case "fix_volume":
+                # Only zones with a desired state: Fix anchors, then steps back to it.
+                zones = tuple(
+                    zone
+                    for zone, z in self._amp.zones.items()
+                    if z.on is True and self._rec.desired(zone) is not None
+                )
+                if zones:
+                    self._request(FixJob(zones))
+            case "record_player":
+                if cmd.on:
+                    self._record_start()
+                else:
+                    self._record_off()
+            case "record_volume":
+                assert cmd.pct is not None  # checked by HaCommand
+                self._last_level[ZoneId.MAIN] = self._curves[ZoneId.MAIN].from_pct(cmd.pct)
+                if self._owner[ZoneId.MAIN] is not None:
+                    self._held.discard(ZoneId.MAIN)
+            case "zone2_volume":
+                log.info("Zone 2 volume slider is not implemented (P2); ignored")
+
+    def _record_start(self) -> None:
+        if self._record_on:
+            return
+        self._record_on, self._record_since = True, self._clock.now()
+        for zone in self._cfg.record_player.zones:
+            self._take(zone, RECORD)
+        self._arm_auto_off()
+
+    def _record_off(self) -> None:
+        """Switch off, auto-off or AirPlay preemption: each record zone goes back to its
+        AirPlay target if that is playing, else straight to the standby repair."""
+        if not self._record_on:
+            return
+        self._record_on, self._record_since = False, None
+        self._timers.cancel(_AUTO_OFF)
+        for zone in self._cfg.record_player.zones:
+            if self._owner[zone] != RECORD:
+                continue
+            driver = self._cfg.zone_owner(zone)
+            if driver is not None and self._targets[driver.key].playing:
+                self._take(zone, _AIRPLAY + driver.key)
+            else:
+                self._release(zone)
+
+    # --- timers --------------------------------------------------------------------------
+
+    def _on_timer(self, e: TimerEvent) -> None:
+        match e.kind:
+            case "standby":
+                assert e.zone is not None  # checked by TimerEvent
+                if self._timers.take(_standby(e.zone)):
+                    self._standby_expired(e.zone)
+            case "record_auto_off":
+                if self._timers.take(_AUTO_OFF):
+                    log.info("record player auto-off")
+                    self._record_off()
+            case "nightly":
+                if self._timers.take(_NIGHTLY):
+                    self._nightly()
+                    self._arm_nightly(self._clock.now() + _NIGHTLY_REARM_AFTER)
+
+    def _arm_standby(self, zone: ZoneId) -> None:
+        self._timers.start(
+            _standby(zone),
+            self._cfg.schedule.standby_delay_s,
+            lambda: self.post(TimerEvent("standby", zone)),
+            restart=False,  # a second pause doesn't push the deadline out
+        )
+
+    def _arm_auto_off(self) -> None:
+        assert self._record_since is not None
+        deadline = self._record_since + timedelta(hours=self._cfg.record_player.auto_off_h)
+        delay = (deadline - self._clock.now()).total_seconds()
+        self._timers.start(_AUTO_OFF, delay, lambda: self.post(TimerEvent("record_auto_off")))
+
+    def _arm_nightly(self, after: datetime) -> None:
+        at = self._cfg.schedule.nightly_reset
+        if at is None:
+            return
+        now = self._clock.now()
+        delay = (next_daily(after, at) - now).total_seconds()
+        self._timers.start(_NIGHTLY, delay, lambda: self.post(TimerEvent("nightly")))
+
+    def _standby_expired(self, zone: ZoneId) -> None:
+        owner = self._owner[zone]
+        if owner == RECORD:
+            return
+        if owner is not None and self._targets[owner.removeprefix(_AIRPLAY)].playing:
+            return
+        log.info("standby", extra={"zone": zone})
+        self._release(zone)
+
+    def _nightly(self) -> None:
+        blocker = self._nightly_blocker()
+        if blocker is not None:
+            log.info("nightly reset skipped", extra={"reason": blocker})
+            return
+        log.info("nightly reset")
+        self._held.clear()
+        self._sync()
+        self._request(NightlyJob(tuple(ZoneId)))
+
+    def _nightly_blocker(self) -> str | None:
+        if self._last_nightly == self._clock.now().date():
+            return "already ran today"
+        if self._record_on:
+            return "record player on"
+        if any(o is not None for o in self._owner.values()) or not self._amp.standby:
+            return "a zone is on"
+        denon = [t.key for t in self._cfg.targets if t.kind == "denon"]
+        if any(self._targets[key].active for key in denon):
+            return "a target is active"
+        if any(isinstance(job, RepairJob | NightlyJob) for job in self._jobs):
+            return "a repair is running"
+        return None
+
+    # --- ownership and desired state ---------------------------------------------------
+
+    def _take(self, zone: ZoneId, owner: str) -> None:
+        self._timers.cancel(_standby(zone))
+        self._held.discard(zone)
+        if self._owner[zone] == owner:
+            return
+        log.info("zone owner", extra={"zone": zone, "owner": owner})
+        self._owner[zone] = owner
+        if owner.startswith(_AIRPLAY):
+            self._follow_volume(owner.removeprefix(_AIRPLAY), zone)
+
+    def _release(self, zone: ZoneId) -> None:
+        """No owner: desired off at what the repair restores, and the repair runs now (unless
+        the zone is known to be off already: nothing to restore it from).
+
+        The repair restores the driving target's AirPlay level, not a Record Volume slider
+        level: with Power On Level = Last the next AirPlay start comes on at the restored
+        level, and only steps after the settle delay, so a louder record level would play
+        loud for that long."""
+        self._timers.cancel(_standby(zone))
+        self._owner[zone] = None
+        self._held.discard(zone)
+        driver = self._cfg.zone_owner(zone)
+        if driver is not None:
+            self._follow_volume(driver.key, zone)
+        self._sync()  # the repair requires its desired state first
+        if self._amp.zones[zone].on is not False:
+            self._request(RepairJob(zone))
+
+    def _desired(self, zone: ZoneId) -> tuple[ZoneDesired, bool]:
+        """(desired state, playing)."""
+        z = self._cfg.amp.zones[zone]
+        owner, level = self._owner[zone], self._last_level[zone]
+        if owner == RECORD:
+            return ZoneDesired(True, self._cfg.record_player.input, level), True
+        if owner is not None:
+            playing = self._targets[owner.removeprefix(_AIRPLAY)].playing
+            return ZoneDesired(True, z.airplay_input, level), playing
+        # What a repair restores: the AirPlay level of the zone's target when known, never a
+        # Record Volume level set while idle (that stays in `last_level` as the next record-on
+        # level). See `_release`.
+        driver = self._cfg.zone_owner(zone)
+        restore = self._airplay_level(driver.key, zone) if driver is not None else None
+        return ZoneDesired(False, z.airplay_input, level if restore is None else restore), False
+
+    def _sync(self) -> None:
+        for zone in ZoneId:
+            if zone not in self._held:
+                desired, playing = self._desired(zone)
+                self._push(zone, desired, playing=playing)
+
+    def _push(self, zone: ZoneId, desired: ZoneDesired, *, playing: bool) -> None:
+        if self._pushed.get(zone) == (desired, playing):
+            return
+        self._pushed[zone] = (desired, playing)
+        self._rec.set_desired(zone, desired, playing=playing)
+
+    def _request(self, job: Job) -> None:
+        self._jobs.append(job)
+        self._rec.request(job)
+
+    # --- persistence and status --------------------------------------------------------
+
+    def _snapshot(self) -> SavedState:
+        volumes = {k: t.airplay_db for k, t in self._targets.items()}
+        return SavedState(
+            zones=dict(self._amp.zones),
+            last_level=dict(self._last_level),
+            airplay_db={k: db for k, db in volumes.items() if db is not None},
+            record_on=self._record_on,
+            record_since=self._record_since,
+            last_nightly=self._last_nightly,
+        )
+
+    def _changed(self) -> None:
+        if self._store is not None:
+            self._store.save(self._snapshot())
+        status = self.status
+        if status != self._status:
+            self._status = status
+            self._on_status(status)

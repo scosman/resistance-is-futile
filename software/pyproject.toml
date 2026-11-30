@@ -1,0 +1,51 @@
+[project]
+name = "stereo"
+version = "0.1.0"
+description = "AirPlay 2 receivers and IR control for the Denon AVR-888 and the outdoor amp"
+requires-python = ">=3.14"
+dependencies = [
+    "aioesphomeapi>=46.32",
+    "aiomqtt>=2.5.1",
+    "httpx>=0.29.0",
+    "irtx",
+    "pydantic>=2.12",
+    "typer>=0.29.3",
+]
+
+[project.scripts]
+stereo = "stereo.cli:app"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.140",
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+# Python only: ruff also formats code blocks in Markdown, which would rewrite the specs.
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.uv.sources]
+# The LIRC (MCE USB) transmitter package, kept standalone with its own checks.
+irtx = { path = "irtx", editable = true }
+
+[tool.uv]
+# The service runs in a Linux container. aioesphomeapi needs a cryptography release that has no
+# Intel macOS wheels, so the lock covers only Linux and Apple Silicon macOS.
+environments = ["sys_platform == 'linux'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]
