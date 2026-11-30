@@ -47,3 +47,7 @@ The jack marked 2 on the transceiver is emitter 2 in software (`--emitter 2`).
 
 - **REMOTE CONTROL IN works, but not for the ON commands:** the amp ignores it in standby, so path A alone can't wake the amp.
 - The front IR sensor stays active with the cable plugged in (the handheld remote works).
+
+### Decision (for now)
+
+LED only: `ir.lirc.emitters = "1"`. It is the only path that wakes the amp, and one transmitter never sends a frame twice. Not yet tested on the LED: volume up/down and Zone 2 on/off. If the LED is unreliable for those, see the emitter split in [`BACKLOG.md`](BACKLOG.md).
