@@ -35,7 +35,7 @@ press_gap_ms = 300             # idle time after each press; IR timing test sets
 chunk_presses = 4              # presses per transmit call; bounds cancel latency
 timeout_s = 5.0                # margin on top of each chunk's air time
 
-[ir.lirc]                      # lirc only; defaults shown
+[ir.lirc]                      # lirc only; irtx defaults except emitters
 # device = "/dev/lirc-mce"     # default: /dev/lirc-mce (udev symlink), else first /dev/lircN that can send
 emitters = "1"                 # "1" | "2" | "both": emitter jack(s); 1 = LED on the front IR window (TEST_RESULTS.md)
 max_timings = 1023             # per write (odd); kernel limit, measured on mceusb

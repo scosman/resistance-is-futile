@@ -119,7 +119,8 @@ def test_audio_path_b_output_allowed_on_denon(option1_data: Data) -> None:
 
 def test_lirc_defaults_match_irtx() -> None:
     lirc = load_config(CONFIG_DIR / "option1.toml").ir.lirc
-    assert lirc.settings() == LircSettings()
+    # Limits are irtx's defaults; emitter 1 (the front-window LED) is the live-stage choice.
+    assert lirc.settings() == LircSettings(emitters=Emitters.ONE)
 
 
 def test_lirc_settings(option1_data: Data) -> None:
