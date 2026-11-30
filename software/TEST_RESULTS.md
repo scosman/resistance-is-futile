@@ -89,6 +89,19 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 - `ir.chunk_presses = 1` (was 4): chunks only helped the ESP32 (one network call per chunk); LIRC writes one press at a time anyway, so the target is re-read after every press and a reversal starts at the next press.
 - Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
 
+### Now playing and control from other devices (2026-11-30)
+
+shairport-sync can't pass now-playing info or control to devices other than the sender (unknown part of the AirPlay 2 protocol; [discussion #2181](https://github.com/mikebrady/shairport-sync/discussions/2181), [#2262](https://github.com/mikebrady/shairport-sync/discussions/2262)). The old Belkin (certified) could.
+
+| Sender | Controller | Result |
+| --- | --- | --- |
+| Mac | the Mac (Control Center) | works |
+| Mac | iPhone (Home app, Control Center, lock screen) | nothing shows |
+| HomePod ("Hey Siri, play X on Stereo") | iPhone | works: art, controls |
+| any | Home app tile | no title, art or state (known, cosmetic) |
+
+The usual flow (Siri on a HomePod, then the iPhone as the remote) works: the iPhone controls the HomePod, which is the sender.
+
 ## ESP32: out (2026-11-30)
 
 The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lirc"`) is the transmitter. The ESP32 comparison in L2 is dropped; cleanup is in [`BACKLOG.md`](BACKLOG.md).
