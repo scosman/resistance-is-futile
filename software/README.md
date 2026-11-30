@@ -12,6 +12,7 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 | `proxmox/create-container.sh` | Creates the container on the Proxmox host |
 | `irtx/` | The LIRC (MCE USB) transmitter package `stereo` uses for `ir.transport = "lirc"`, with its own checks; `irtx/deploy/` sets up the host and the container passthrough |
 | `../../esphome/stereo-ir-thin.yaml` | Firmware for the ESP32 IR transmitter |
+| `TEST_RESULTS.md` | Live-stage findings and measured values (transmitter paths, limits, timings) |
 | `tests/` | `uv run pytest`; `tests/install/install_test.sh` is the slow Docker install test |
 
 ## Bring-up (live stage L1)
