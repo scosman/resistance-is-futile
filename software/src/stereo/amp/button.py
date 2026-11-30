@@ -37,13 +37,15 @@ def ir_transport(
     """The transport `ir.transport` names. The fake one plays into a `FakeDenonAmp` started
     from the believed state."""
 
+    ir = cfg.require_ir()
+
     def make(on_connection: Callable[[bool], None]) -> IrTransport:
-        if cfg.ir.transport == "esphome":
+        if ir.transport == "esphome":
             return EsphomeTransport(
-                cfg.ir.host, cfg.ir.expected_name, esphome_psk, cfg.ir.timeout_s, on_connection
+                ir.host, ir.expected_name, esphome_psk, ir.timeout_s, on_connection
             )
-        if cfg.ir.transport == "lirc":
-            return LircTransport(cfg.ir.lirc.settings(), cfg.ir.timeout_s, on_connection)
+        if ir.transport == "lirc":
+            return LircTransport(ir.lirc.settings(), ir.timeout_s, on_connection)
         amp = FakeDenonAmp(FakeAmpConfig.from_amp_config(cfg.amp), _fake_zones(believed))
         log.warning("IR transport is fake: no IR is sent")
         return FakeIrTransport(amp, clock, on_connection=on_connection)
@@ -77,7 +79,12 @@ class ButtonAmp:
         make_transport = make_transport or ir_transport(cfg, esphome_psk, clock, initial)
         self._transport = make_transport(self._on_transport_connection)
         self._driver = IrAmpDriver(
-            self._transport, cfg.amp, cfg.ir, clock, initial, on_change=callbacks.on_change
+            self._transport,
+            cfg.amp,
+            cfg.require_ir(),
+            clock,
+            initial,
+            on_change=callbacks.on_change,
         )
         self._rec = AmpReconciler(
             self._driver,

@@ -147,6 +147,16 @@ async def test_fake_transport_checks_no_transmitter(cfg: Config) -> None:
     )
 
 
+async def test_serial_driver_checks_no_ir_transmitter(option1_data: dict[str, Any]) -> None:
+    option1_data["amp"]["driver"] = "serial"
+    del option1_data["ir"]
+    cfg = validate_config(option1_data, "serial")
+    results = await checks(cfg, Runner(), check_ir=ok_check("unused"))
+    assert results["IR transmitter"] == CheckResult(
+        "IR transmitter", "skip", 'amp.driver is "serial"'
+    )
+
+
 def test_audio_path_b_needs_both_x_fi_outputs(option1_data: dict[str, Any]) -> None:
     option1_data["targets"][0]["output"] = "stereo_both"
     cfg = validate_config(option1_data, "b")

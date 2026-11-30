@@ -156,6 +156,7 @@ async def test_volume(
     every press landed as one step."""
     if gap_ms < MIN_TEST_GAP_MS:
         raise ToolError(f"--gap-ms must be at least {MIN_TEST_GAP_MS}")
+    ir = cfg.require_ir()
     z = cfg.amp.zones[zone]
     cmds = ZONE_CMDS[zone]
     use_preset = z.anchor == "preset" and PRESET_M40 in z.preset_levels
@@ -170,18 +171,18 @@ async def test_volume(
             "if the amp sees a held key; lower --count"
         )
     out(f"{zone} on, waiting {cfg.amp.settle_s:g} s for the amp to settle")
-    await send(transport, cfg.ir, CODES[cmds.on], 1)
+    await send(transport, ir, CODES[cmds.on], 1)
     await clock.sleep(cfg.amp.settle_s)
     if use_preset:
-        await send(transport, cfg.ir, CODES[PRESET_CMDS[zone][PRESET_M40]], 1)
+        await send(transport, ir, CODES[PRESET_CMDS[zone][PRESET_M40]], 1)
     else:
         out(f"stepping down to the floor ({z.range_presses + FLOOR_MARGIN_PRESSES} presses)")
         down = CODES[cmds.vol_down]
-        await send(transport, cfg.ir, down, z.range_presses + FLOOR_MARGIN_PRESSES)
+        await send(transport, ir, down, z.range_presses + FLOOR_MARGIN_PRESSES)
     out(f"start: {_db(start)}; playing {pattern} x {count} at {gap_ms} ms")
     for run in steps:
         code = CODES[cmds.vol_up if run > 0 else cmds.vol_down]
-        await send(transport, cfg.ir, code, abs(run), gap_ms)
+        await send(transport, ir, code, abs(run), gap_ms)
     out(f"expected end level: {_db(end)}. Read the display: higher or lower means presses were")
     out("lost or the amp saw a held key, so this gap is too short.")
     return end
@@ -200,6 +201,7 @@ async def test_settle(
     """Settle test: preset -40 dB, zone off, wait, zone on, then `presses` single volume ups
     every `interval_ms` from the zone on. Prints (and returns) the level the display shows for
     each count of presses the amp ignored while settling."""
+    ir = cfg.require_ir()
     z = cfg.amp.zones[zone]
     cmds = ZONE_CMDS[zone]
     if PRESET_M40 not in z.preset_levels:
@@ -212,20 +214,20 @@ async def test_settle(
     press = encode_press(up)
     air_ms = (sum(abs(t) for t in press) + press[-1]) / 1000  # without the trailing lead-out
     gap_ms = round(interval_ms - air_ms)
-    if gap_ms < cfg.ir.press_gap_ms:
+    if gap_ms < ir.press_gap_ms:
         raise ToolError(
-            f"--interval-ms must be at least {air_ms + cfg.ir.press_gap_ms:.0f} "
-            f"(a press is {air_ms:.0f} ms, plus the {cfg.ir.press_gap_ms} ms press gap)"
+            f"--interval-ms must be at least {air_ms + ir.press_gap_ms:.0f} "
+            f"(a press is {air_ms:.0f} ms, plus the {ir.press_gap_ms} ms press gap)"
         )
     out(f"{zone} on, waiting {cfg.amp.settle_s:g} s, preset -40 dB, then {zone} off")
-    await send(transport, cfg.ir, on_code, 1)
+    await send(transport, ir, on_code, 1)
     await clock.sleep(cfg.amp.settle_s)
-    await send(transport, cfg.ir, CODES[PRESET_CMDS[zone][PRESET_M40]], 1)
-    await send(transport, cfg.ir, CODES[cmds.off], 1)
+    await send(transport, ir, CODES[PRESET_CMDS[zone][PRESET_M40]], 1)
+    await send(transport, ir, CODES[cmds.off], 1)
     await clock.sleep(SETTLE_TEST_OFF_S)
     out(f"{zone} on, then {presses} volume ups every {interval_ms} ms")
-    await send(transport, cfg.ir, on_code, 1, gap_ms)
-    await send(transport, cfg.ir, up, presses, gap_ms)
+    await send(transport, ir, on_code, 1, gap_ms)
+    await send(transport, ir, up, presses, gap_ms)
     table = {ignored: PRESET_M40 + (presses - ignored) * z.step for ignored in range(presses + 1)}
     out("Read the display:")
     for ignored, level in table.items():

@@ -198,6 +198,9 @@ async def check_nqptp_order(runner: Runner) -> CheckResult:
 async def check_ir_transport(
     cfg: Config, esphome: Check, lirc_health: LircHealth
 ) -> list[CheckResult]:
+    if cfg.ir is None or cfg.amp.driver == "serial":
+        # The serial checks come with the serial tools; the IR transmitter isn't used.
+        return [CheckResult("IR transmitter", "skip", 'amp.driver is "serial"')]
     match cfg.ir.transport:
         case "esphome":
             return [await _network("ESP32 (send_raw)", esphome)]

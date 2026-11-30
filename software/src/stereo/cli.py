@@ -68,6 +68,15 @@ def _load(config: Path | None) -> tuple[Config, dict[str, str]]:
         raise typer.Exit(2) from None
 
 
+def _load_ir(config: Path | None) -> tuple[Config, dict[str, str]]:
+    """For the IR tools: the config must have an `[ir]` section."""
+    cfg, env = _load(config)
+    if cfg.ir is None:
+        typer.echo("the IR tools need an [ir] section in the config", err=True)
+        raise typer.Exit(2)
+    return cfg, env
+
+
 @app.command()
 def run(dev: DevOpt = False, config: ConfigOpt = None) -> None:
     """Run the service (systemd runs this; use --dev by hand)."""
@@ -150,7 +159,7 @@ async def _check_ir(cfg: Config, secrets: Secrets) -> str | None:
 
 
 def _lirc_health(cfg: Config) -> Health:
-    with LircTransmitter(cfg.ir.lirc.settings()) as transmitter:
+    with LircTransmitter(cfg.require_ir().lirc.settings()) as transmitter:
         return transmitter.health()
 
 
@@ -184,12 +193,13 @@ async def _check_homebridge(cfg: Config, secrets: Secrets) -> str | None:
 
 @asynccontextmanager
 async def _esphome(cfg: Config, secrets: Secrets) -> AsyncIterator[IrTransport]:
+    ir = cfg.require_ir()
     connected = asyncio.Event()
     transport = EsphomeTransport(
-        cfg.ir.host,
-        cfg.ir.expected_name,
+        ir.host,
+        ir.expected_name,
         secrets.esphome_noise_psk,
-        cfg.ir.timeout_s,
+        ir.timeout_s,
         lambda up: connected.set() if up else connected.clear(),
     )
     await transport.start()
@@ -199,7 +209,7 @@ async def _esphome(cfg: Config, secrets: Secrets) -> AsyncIterator[IrTransport]:
                 await connected.wait()
         except TimeoutError:
             raise ToolError(
-                f"no connection to {cfg.ir.expected_name} at {cfg.ir.host} with a send_raw action "
+                f"no connection to {ir.expected_name} at {ir.host} with a send_raw action "
                 f"within {CONNECT_TIMEOUT_S:g} s"
             ) from None
         yield transport
@@ -209,7 +219,8 @@ async def _esphome(cfg: Config, secrets: Secrets) -> AsyncIterator[IrTransport]:
 
 @asynccontextmanager
 async def _lirc(cfg: Config) -> AsyncIterator[IrTransport]:
-    transport = LircTransport(cfg.ir.lirc.settings(), cfg.ir.timeout_s, lambda up: None)
+    ir = cfg.require_ir()
+    transport = LircTransport(ir.lirc.settings(), ir.timeout_s, lambda up: None)
     await transport.start()
     try:
         if not transport.connected:
@@ -223,7 +234,7 @@ async def _lirc(cfg: Config) -> AsyncIterator[IrTransport]:
 async def _tool_transport(
     cfg: Config, env: dict[str, str], kind: str | None
 ) -> AsyncIterator[tuple[IrTransport, FakeDenonAmp | None]]:
-    match kind or cfg.ir.transport:
+    match kind or cfg.require_ir().transport:
         case "esphome":
             async with _esphome(cfg, Secrets.from_env(env)) as transport:
                 yield transport, None
@@ -314,7 +325,7 @@ def ir_send(
     config: ConfigOpt = None,
 ) -> None:
     """Send a named code, e.g. `stereo ir send MAIN_PRESET_M40`."""
-    cfg, env = _load(config)
+    cfg, env = _load_ir(config)
     try:
         label, code = tools.resolve(name, zone)
     except ToolError as e:
@@ -327,7 +338,7 @@ def ir_send(
         env,
         transport,
         tools.zones_touched(code),
-        lambda t: tools.send(t, cfg.ir, code, times),
+        lambda t: tools.send(t, cfg.require_ir(), code, times),
     )
     typer.echo(f"sent {label} ({code}) x {times}")
 
@@ -347,7 +358,7 @@ def ir_test_volume(
 ) -> None:
     """IR timing test: play a pattern at a gap, then compare the display with the expected
     level."""
-    cfg, env = _load(config)
+    cfg, env = _load_ir(config)
     _guard(force)
     setup_logging(dev=False)
     _run_tool(
@@ -378,7 +389,7 @@ def ir_test_settle(
     config: ConfigOpt = None,
 ) -> None:
     """Settle test: how long the amp ignores commands after waking."""
-    cfg, env = _load(config)
+    cfg, env = _load_ir(config)
     _guard(force)
     setup_logging(dev=False)
     _run_tool(

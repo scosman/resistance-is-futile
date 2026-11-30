@@ -1,5 +1,6 @@
 """Policy (`stereo.control`, `stereo.ha`) sees the amp only through `stereo.amp.amp` and the
-state model: the IR press logic and transports are implementation details below `Amp`."""
+state model: the IR press logic, the serial driver and the transports are implementation details
+below `Amp`."""
 
 import ast
 from pathlib import Path
@@ -16,6 +17,7 @@ INTERNALS = (
     "stereo.amp.driver",
     "stereo.amp.button",
     "stereo.ir",
+    "stereo.serial",
 )
 
 

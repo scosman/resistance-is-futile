@@ -2,6 +2,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -9,7 +10,7 @@ from typer.testing import CliRunner
 from stereo import cli
 from stereo.amp.model import ZoneId
 from stereo.clock import RealClock
-from stereo.config import SOFTWARE_ROOT
+from stereo.config import SOFTWARE_ROOT, validate_config
 from stereo.control.store import from_json
 from stereo.doctor import CheckResult
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport
@@ -96,6 +97,23 @@ def test_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "record player: off",
         "last nightly reset: never",
     ]
+
+
+def test_ir_tools_need_an_ir_section(
+    option1_data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    option1_data["amp"]["driver"] = "serial"
+    del option1_data["ir"]
+    cfg = validate_config(option1_data, "serial")
+    monkeypatch.setattr(cli, "load_config", lambda path: cfg)
+    for args in (
+        ["ir", "send", "MAIN_ON"],
+        ["ir", "test-settle"],
+        ["ir", "test-volume", "--gap-ms", "300"],
+    ):
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 2, result.output
+        assert "need an [ir] section" in result.output
 
 
 def test_invalid_config_exits_2(tmp_path: Path) -> None:

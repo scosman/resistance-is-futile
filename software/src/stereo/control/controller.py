@@ -16,10 +16,13 @@ the amp on an owned zone is adopted into it (clamped to the curve), without send
 
 Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
 releases or resets it. A held zone whose believed state is fully known starts with desired =
-believed, so maintenance (Fix) has a level to return to.
+believed, so maintenance (Fix) has a level to return to. A zone whose power is unknown at
+startup (over serial: the amp hasn't been read yet) gets that treatment, and its standby timer,
+once the amp first reports it.
 """
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -103,10 +106,19 @@ class Controller:
         self._targets = {t.key: TargetState(airplay_db=saved_db.get(t.key)) for t in cfg.targets}
         self._owner: dict[ZoneId, str | None] = dict.fromkeys(ZoneId)
         self._last_level = {zone: self._startup_level(zone, saved) for zone in ZoneId}
+        self._level_guessed = {
+            zone
+            for zone in ZoneId
+            if not (saved is not None and zone in saved.last_level)
+            and not self._amp.zones[zone].level.exact
+        }
+        """Zones whose level target is the curve's bottom only for want of anything better."""
         self._record_on = saved.record_on if saved else False
         self._record_since = saved.record_since if saved and saved.record_on else None
         self._last_nightly = saved.last_nightly if saved else None
         self._held = set(ZoneId)
+        self._unread: set[ZoneId] = set()
+        """Zones whose power was unknown at `start()`: started once the amp reports them."""
         self._pushed: dict[ZoneId, tuple[ZoneDesired, bool]] = {}
         self._jobs: list[AmpJob] = []
         self._status: ControllerStatus | None = None
@@ -146,16 +158,28 @@ class Controller:
                 self._owner[zone] = RECORD
             self._arm_auto_off()
         for zone, z in self._amp.zones.items():
-            if z.on is not None and z.input is not None and z.level.exact:
-                desired = ZoneDesired(z.on, z.input, z.level.lo)
-                self._push(zone, desired, playing=self._owner[zone] == RECORD)
-            if z.on is True and self._owner[zone] != RECORD:
-                self._arm_standby(zone)
+            if z.on is None:
+                self._unread.add(zone)
+            else:
+                self._start_zone(zone, z)
         self._arm_nightly(self._clock.now())
         if self._outdoor is not None:
             self._outdoor.start()
         log.info("controller started", extra={"held": ",".join(sorted(self._held))})
         self._changed()
+
+    def _start_zone(self, zone: ZoneId, z: ZoneState) -> None:
+        """A held zone, as the amp is first known: desired = believed if fully known, and a
+        standby timer if it is on (unless it plays the record player). A level target that
+        was only a guess becomes the reported level."""
+        if zone in self._level_guessed and z.level.exact:
+            self._last_level[zone] = self._curves[zone].clamp(z.level.lo)
+        self._level_guessed.discard(zone)
+        if z.on is not None and z.input is not None and z.level.exact:
+            desired = ZoneDesired(z.on, z.input, z.level.lo)
+            self._push(zone, desired, playing=self._owner[zone] == RECORD)
+        if z.on is True and self._owner[zone] != RECORD:
+            self._arm_standby(zone)
 
     def handle(self, event: Event) -> None:
         if not self._started:
@@ -171,19 +195,36 @@ class Controller:
         self._changed()
 
     def on_amp_state(self, state: AmpState) -> None:
-        """The driver's `on_change`."""
+        """The amp's `on_change`."""
         self._amp = state
+        if self._started:
+            for zone in [zone for zone in self._unread if state.zones[zone].on is not None]:
+                self._unread.discard(zone)
+                if zone in self._held and zone not in self._pushed:
+                    self._start_zone(zone, state.zones[zone])
         self._changed()
 
     def on_amp_external(self, zone: ZoneId, z: ZoneState) -> None:
         """The amp's `on_external`: a change made at the amp. An exact level on an owned zone
         becomes its level target, clamped to the curve (so Record Volume follows the knob and
         it is saved); nothing is sent, so a level above the cap stays where the knob put it.
-        Power and input changes are not adopted (the amp handles them)."""
+        Power and input changes are not adopted (the amp handles them).
+
+        A held zone (e.g. the record player's after a restart) has had nothing pushed but the
+        amp's own state, if anything: only its level changes there, never to the policy's power
+        and input, which the amp hasn't been asked for."""
         if not z.level.exact or self._owner[zone] is None:
             return
-        self._last_level[zone] = self._curves[zone].clamp(z.level.lo)
-        desired, playing = self._desired(zone)
+        level = self._curves[zone].clamp(z.level.lo)
+        self._last_level[zone] = level
+        if zone in self._held:
+            pushed = self._pushed.get(zone)
+            if pushed is None:
+                self._changed()
+                return
+            desired, playing = dataclasses.replace(pushed[0], level=level), pushed[1]
+        else:
+            desired, playing = self._desired(zone)
         self._pushed[zone] = (desired, playing)
         self._amp_ctl.adopt(zone, desired, playing=playing)
         self._changed()

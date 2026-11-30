@@ -1,5 +1,5 @@
 {
- "homeassistant/binary_sensor/stereo/ir_connected/config": {
+ "homeassistant/binary_sensor/stereo/amp_connected/config": {
   "availability_topic": "stereo/status",
   "device": {
    "identifiers": [
@@ -10,13 +10,13 @@
   },
   "device_class": "connectivity",
   "entity_category": "diagnostic",
-  "name": "IR connected",
+  "name": "Amp connected",
   "payload_available": "online",
   "payload_not_available": "offline",
   "payload_off": "OFF",
   "payload_on": "ON",
-  "state_topic": "stereo/ir_connected",
-  "unique_id": "stereo_ir_connected"
+  "state_topic": "stereo/amp_connected",
+  "unique_id": "stereo_amp_connected"
  },
  "homeassistant/binary_sensor/stereo/main_power/config": {
   "availability_topic": "stereo/status",

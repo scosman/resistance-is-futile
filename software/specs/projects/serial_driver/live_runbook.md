@@ -86,6 +86,7 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
    - HA Fix: re-read and reassert.
    - Unplug FTDI 10 s: "Amp connected" off in HA, back on after replug; next volume change works.
    - Amp mains off/on (smart plug): unknown → recovers without a restart.
+     Expected behaviour: the cut shows within the keepalive (≤ 30 s): "Amp connected" off, state unknown. While playing (a zone desired on), the driver polls with `PWON` every 5 s, so when power returns the amp wakes and the session comes back on its own. While idle (nothing wanted on) it polls `PW?`; an amp silent in standby can't answer that, so "Amp connected" stays off and the state unknown until the next play wakes it. That is expected, not a fault. Also check here whether the amp brings back on `PWON` the zones it had on (the driver switches back off any zone that was off before its wake).
    - Nightly: next morning's log shows the nightly job done with no commands.
 3. Fix anything found (through `/spec task` or a backlog item), repeat the affected checks.
 

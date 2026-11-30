@@ -1,0 +1,7 @@
+# Backlog: Serial driver
+
+Open items found in review. Each is closed or dismissed through the standard phase flow (Phase 4).
+
+- [ ] **SerialAmp stale `wake_off`.** The flags set before a `PWON` we send are not cleared when `_power_on` ends in `_amp_absent("no reply to PWON")`, or on an unsolicited `PWON`. So after a mains cut, a zone the user switches on at the amp within about 5 s of power returning gets switched off. Fix: clear `wake_off` on all zones in those two paths. Add the repro as a test: rig in standby, mains off, main desired on, 20 s of failed polls, mains on, `remote_power(ZONE2, True)` before the next poll → no `Z2OFF`.
+- [ ] **SerialAmp `wake_off` branch skips the resume level for zones desired off.** It sends the zone-off directly instead of level then off (spec: "Before a zone goes off, the driver sets it to its desired (resume) level"). Fix: when `w.on.want is False`, set `w.on.done = w.level.done = None` and fall through to the normal off path; keep the scratch-field send only for held zones (`w.on.want is None`). Add a test: Zone 2 at -30 dB, standby from the remote, Zone 2 desired off at -50 dB, main on → expect the Zone 2 level set before `Z2OFF`.
+- [ ] **live_runbook.md L2 mains check.** Add "after power returns, check the amp's input and level match what they were before the cut". Recovery deliberately re-sends neither; the fake assumes the 888 keeps them across a cut.

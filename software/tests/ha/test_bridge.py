@@ -47,10 +47,10 @@ def test_discovery_golden(cfg: Config) -> None:
 
 
 def test_state_payloads(cfg: Config) -> None:
-    assert state_payloads(cfg, None, ir_connected=False) == {"stereo/ir_connected": "OFF"}
-    states = state_payloads(cfg, status(record_on=True, playing=True), ir_connected=True)
+    assert state_payloads(cfg, None, amp_connected=False) == {"stereo/amp_connected": "OFF"}
+    states = state_payloads(cfg, status(record_on=True, playing=True), amp_connected=True)
     assert states == {
-        "stereo/ir_connected": "ON",
+        "stereo/amp_connected": "ON",
         "stereo/record": "ON",
         "stereo/main/pct": "50.0",
         "stereo/main/db": '{"db": -37.5, "exact": true, "lo_db": -37.5, "hi_db": -37.5}',
@@ -85,22 +85,46 @@ def test_publishes_discovery_and_state_on_connect_and_only_changes_after(cfg: Co
     rig.bridge.on_status(status())  # while down: kept for the connect
     assert rig.broker.log == []
     rig.client.set_connected(True)
-    configs = [m for m in rig.broker.log if m.topic.endswith("/config")]
+    configs = [m for m in rig.broker.log if m.topic in discovery(cfg)]
     assert len(configs) == len(discovery(cfg)) and all(m.retain for m in configs)
     assert rig.broker.retained["stereo/main/on"] == "ON"
-    assert rig.broker.retained["stereo/ir_connected"] == "OFF"
+    assert rig.broker.retained["stereo/amp_connected"] == "OFF"
 
     before = len(rig.broker.log)
     rig.bridge.on_status(status())
     assert len(rig.broker.log) == before
     rig.bridge.on_status(status(ZoneState(False, "cd", LevelRange.at(-75))))
-    rig.bridge.on_ir_connection(True)
-    assert rig.publishes()[before:] == ["stereo/main/on", "stereo/ir_connected"]
+    rig.bridge.on_amp_connection(True)
+    assert rig.publishes()[before:] == ["stereo/main/on", "stereo/amp_connected"]
 
     rig.client.set_connected(False)
     rig.client.set_connected(True)
     assert rig.broker.published("stereo/main/db")[-1].startswith('{"db": -37.5')
     assert len(rig.broker.published("stereo/main/db")) == 2  # republished on reconnect
+
+
+def test_the_old_ir_connected_entity_is_removed_on_every_connect(cfg: Config) -> None:
+    rig = Rig(cfg)
+    old_config = "homeassistant/binary_sensor/stereo/ir_connected/config"
+    rig.broker.publish(old_config, "{}", retain=True)
+    rig.broker.publish("stereo/ir_connected", "ON", retain=True)
+    for _ in range(2):
+        rig.client.set_connected(True)
+        assert old_config not in rig.broker.retained
+        assert "stereo/ir_connected" not in rig.broker.retained
+        rig.client.set_connected(False)
+    assert rig.broker.published(old_config) == ["{}", "", ""]
+
+
+@pytest.mark.parametrize(
+    ("driver", "model"), [("ir", "AVR-888 over IR"), ("serial", "AVR-888 over serial")]
+)
+def test_device_model_names_the_driver(
+    option1_data: dict[str, Any], driver: str, model: str
+) -> None:
+    option1_data["amp"]["driver"] = driver
+    payloads = discovery(validate_config(option1_data, "test")).values()
+    assert {p["device"]["model"] for p in payloads} == {model}
 
 
 def test_commands_go_to_the_controller(cfg: Config) -> None:

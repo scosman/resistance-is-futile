@@ -24,6 +24,8 @@ from pydantic_core import PydanticCustomError
 
 from stereo.amp.model import Level, ZoneId, db_to_level
 from stereo.ir.codes import INPUTS
+from stereo.serial.protocol import INPUTS as SERIAL_INPUTS
+from stereo.serial.protocol import LEVEL_RANGE as SERIAL_LEVEL_RANGE
 
 SOFTWARE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = Path("config/option1.toml")
@@ -110,11 +112,38 @@ def _is_multiple(db: float, step_db: float) -> bool:
     return abs(ratio - round(ratio)) < 1e-9
 
 
+class SerialConfig(_Model):
+    """`[amp.serial]`: the UART link, for `amp.driver = "serial"` and the `stereo serial` tools."""
+
+    device: NonEmptyStr = "/dev/stereo-serial/denon-serial"
+    """The port, or "fake": an in-process model amp (dev, tests)."""
+    settle_s: Annotated[float, Field(ge=0)] = 4.0
+    """Hold after PWON before any other command (protocol rule K)."""
+    reply_timeout_s: Annotated[float, Field(gt=0)] = 1.0
+    """Wait for a reply or echo (the document says within 200 ms)."""
+    min_gap_ms: Annotated[int, Field(ge=0, le=1000)] = 50
+    """Between sends."""
+    retries: Annotated[int, Field(ge=0, le=5)] = 2
+    """Extra attempts for an unconfirmed set."""
+    keepalive_s: Annotated[float, Field(ge=5)] = 30.0
+    """PW? after this much silence while the amp is on."""
+    reopen_s: Annotated[float, Field(gt=0)] = 2.0
+    """Port reopen interval."""
+    z2_collect_ms: Annotated[int, Field(gt=0)] = 300
+    """Window for the multi-line Z2? reply."""
+
+
+SERIAL_STEPS = {ZoneId.MAIN: 1, ZoneId.ZONE2: 2}
+"""Over serial main sets in 0.5 dB, Zone 2 in whole dB only."""
+
+
 class AmpConfig(_Model):
-    driver: Literal["ir"] = "ir"
+    driver: Literal["ir", "serial"] = "ir"
     settle_s: Annotated[float, Field(ge=0)]
+    """IR: wait after standby -> on."""
     power_on_level: Literal["last"] = "last"
     zones: dict[ZoneId, ZoneConfig]
+    serial: SerialConfig = SerialConfig()
 
     @field_validator("zones")
     @classmethod
@@ -122,17 +151,45 @@ class AmpConfig(_Model):
         missing = [z.value for z in ZoneId if z not in zones]
         if missing:
             raise ValueError(f"missing zone(s): {', '.join(missing)}")
-        problems = [
-            (f"{zone}.airplay_input", _input_problem(zone, z.airplay_input))
-            for zone, z in zones.items()
-            if z.airplay_input not in INPUTS[zone]
-        ]
-        _rule_errors(problems)
         return zones
 
+    @model_validator(mode="after")
+    def _check_driver(self) -> Self:
+        problems = [
+            (f"zones.{zone}.airplay_input", _input_problem(self, zone, z.airplay_input))
+            for zone, z in self.zones.items()
+            if z.airplay_input not in driver_inputs(self, zone)
+        ]
+        if self.driver == "serial":
+            for zone, z in self.zones.items():
+                if z.step != SERIAL_STEPS[zone]:
+                    problems.append(
+                        (
+                            f"zones.{zone}.step",
+                            f"must be {SERIAL_STEPS[zone]} with the serial driver",
+                        )
+                    )
+                lo, hi = (level / 2 for level in SERIAL_LEVEL_RANGE[zone])
+                if not lo <= z.min_db < z.cap_db <= hi:
+                    problems.append(
+                        (
+                            f"zones.{zone}",
+                            f"min_db and cap_db must be within {lo}..{hi} dB over serial",
+                        )
+                    )
+        _rule_errors(problems)
+        return self
 
-def _input_problem(zone: ZoneId, name: str) -> str:
-    return f"{zone} has no input {name!r} (one of: {', '.join(sorted(INPUTS[zone]))})"
+
+def driver_inputs(amp: AmpConfig, zone: ZoneId) -> frozenset[str]:
+    """The input names the active driver can select on `zone`."""
+    inputs = SERIAL_INPUTS if amp.driver == "serial" else INPUTS
+    return frozenset(inputs[zone])
+
+
+def _input_problem(amp: AmpConfig, zone: ZoneId, name: str) -> str:
+    names = ", ".join(sorted(driver_inputs(amp, zone)))
+    return f"{zone} has no input {name!r} (one of: {names})"
 
 
 class LircConfig(_Model):
@@ -298,7 +355,8 @@ class TargetConfig(_Model):
 
 class Config(_Model):
     amp: AmpConfig
-    ir: IrConfig
+    ir: IrConfig | None = None
+    """Required with `amp.driver = "ir"`."""
     record_player: RecordPlayerConfig
     schedule: ScheduleConfig
     network: NetworkConfig
@@ -319,10 +377,15 @@ class Config(_Model):
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
         problems: list[tuple[str, str]] = []
+        if self.amp.driver == "ir" and self.ir is None:
+            problems.append(("ir", 'required with amp.driver = "ir"'))
         for zone in self.record_player.zones:
-            if self.record_player.input not in INPUTS[zone]:
+            if self.record_player.input not in driver_inputs(self.amp, zone):
                 problems.append(
-                    ("record_player.input", _input_problem(zone, self.record_player.input))
+                    (
+                        "record_player.input",
+                        _input_problem(self.amp, zone, self.record_player.input),
+                    )
                 )
         _check_unique(problems, self.targets, "key")
         _check_unique(problems, self.targets, "device_id")
@@ -353,6 +416,12 @@ class Config(_Model):
             _check_unique(problems, self.targets, "interface")
         _rule_errors(problems)
         return self
+
+    def require_ir(self) -> IrConfig:
+        """`[ir]`, for code that only runs on the IR driver or the IR tools."""
+        if self.ir is None:
+            raise ValueError("no [ir] section in the config")
+        return self.ir
 
     def target(self, key: str) -> TargetConfig:
         for t in self.targets:

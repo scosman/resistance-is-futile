@@ -19,6 +19,7 @@ from stereo.amp.model import ZoneId
 from stereo.app import App, Paths, serve
 from stereo.clock import FakeClock
 from stereo.config import Config, Secrets, validate_config
+from stereo.control.curve import VolumeCurve
 from stereo.ha.mqtt import OFFLINE, ONLINE, STATE_TOPIC, STATUS_TOPIC, FakeBroker, FakeMqttClient
 from stereo.homebridge import HomebridgeRest
 from stereo.ir.codes import CODES, Cmd
@@ -144,7 +145,7 @@ async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: li
     await rig.until(lambda: rig.retained("stereo/main/db") is not None)
     assert rig.retained(STATUS_TOPIC) == ONLINE
     assert rig.retained("homeassistant/switch/stereo/record_player/config") is not None
-    assert rig.retained("stereo/ir_connected") == "ON"
+    assert rig.retained("stereo/amp_connected") == "ON"
     await rig.until(lambda: json.loads(rig.retained("stereo/main/db") or "{}").get("db") == -37.5)
     assert rig.retained("stereo/main/on") == "ON"
     assert rig.retained("stereo/target/stereo/playing") == "ON"
@@ -192,6 +193,73 @@ async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: li
     assert second.amp.zones[MAIN].level == -75
     assert second.amp.received == []
     await second.stop()
+
+
+def serial_is(rig: AppRig, zone: ZoneId, *, input: str, level: int) -> Callable[[], bool]:
+    def check() -> bool:
+        model = rig.app.fake_serial
+        if model is None or not model.on(zone):
+            return False
+        return (model.zones[zone].input, model.zones[zone].level) == (input, level)
+
+    return check
+
+
+async def test_end_to_end_over_serial(
+    option1_data: dict[str, Any], tmp_path: Path, rigs: list[AppRig]
+) -> None:
+    option1_data["amp"]["driver"] = "serial"
+    option1_data["amp"]["serial"] = {"device": "fake"}
+    cfg = make_config(option1_data, tmp_path)
+    broker = FakeBroker()
+    rig = AppRig(cfg, tmp_path, broker)
+    rigs.append(rig)
+    rig.script(
+        "stereo",
+        "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nwait go_louder\n"
+        "item pvol -5.00,0.00,0.00,0.00\nwait go_pause\nitem paus\nhold\n",
+    )
+    rig.start()
+    await rig.until(lambda: rig.app.fake_serial is not None)
+    model = rig.app.fake_serial
+    assert model is not None and rig.app.fake_amp is None
+    assert rig.retained("homeassistant/binary_sensor/stereo/amp_connected/config") is not None
+
+    # From standby: PWON, the settle, then input and the exact level in both zones (AirPlay
+    # -15 dB = main -37.5 dB, Zone 2 11.5 dB below on its 1 dB grid).
+    await rig.until(serial_is(rig, MAIN, input="CD", level=-75))
+    await rig.until(serial_is(rig, ZONE2, input="CD", level=-98))
+    assert model.received[:2] == ["PW?", "PWON"]
+    assert rig.retained("stereo/amp_connected") == "ON"
+    await rig.until(lambda: json.loads(rig.retained("stereo/main/db") or "{}").get("db") == -37.5)
+
+    # A volume change: one exact set per zone, paced by min_gap, not stepped.
+    mark = len(model.received)
+    rig.touch("go_louder")
+    await rig.until(serial_is(rig, ZONE2, input="CD", level=-58))
+    assert serial_is(rig, MAIN, input="CD", level=-35)()
+    assert model.received[mark:] == ["MV625", "Z251"]
+
+    # The record player from HA, then the knob: Record Volume follows; nothing is sent.
+    broker.publish("stereo/cmd/record", "ON")
+    await rig.until(serial_is(rig, MAIN, input="PHONO", level=-35))
+    mark = len(model.received)
+    model.knob(MAIN, -90)  # -45 dB
+    curve = VolumeCurve.for_zone(cfg.amp.zones[MAIN])
+    await rig.until(lambda: rig.retained("stereo/main/pct") == f"{curve.to_pct(-90):.1f}")
+    await rig.clock.advance(5)
+    assert model.received[mark:] == []
+    broker.publish("stereo/cmd/record", "OFF")
+    await rig.until(serial_is(rig, MAIN, input="CD", level=-35))
+
+    # Pause: after the standby delay, the resume level, off, then standby.
+    rig.touch("go_pause")
+    await rig.until(lambda: rig.retained("stereo/target/stereo/playing") == "OFF")
+    await rig.clock.advance(cfg.schedule.standby_delay_s)
+    await rig.until(lambda: not model.power, timeout_s=30)
+    assert model.received[-3:] == ["ZMOFF", "Z2OFF", "PWSTANDBY"]
+    await rig.until(lambda: rig.retained("stereo/main/on") == "OFF")
+    await rig.stop()
 
 
 async def test_stop_mid_chunk_saves_a_range_covering_the_chunk(

@@ -5,7 +5,8 @@ Wiring order (each step needs the one before):
 1. HA bridge subscriptions, then the MQTT task (the state load may need the retained copy).
 2. `StateStore.load()`: `state.json`, else retained `stereo/state` (3 s), else unknown.
 3. The amp (`make_amp`: over IR, the transport `ir.transport` names, with the believed state
-   from 2); its callbacks reach the Controller and the bridge.
+   from 2; over serial, the port `amp.serial.device` names, read at startup); its callbacks
+   reach the Controller and the bridge.
 4. `OutdoorController`, then the `Controller` (status → bridge), then HA commands → Controller.
 5. `ReceiverSupervisor` (events → Controller, `default_airplay_volume` from the Controller).
 6. Amp started (`amp.start()`), then the amp, Controller, outdoor and supervisor tasks.
@@ -36,6 +37,8 @@ from stereo.homebridge import HomebridgeRest
 from stereo.ir.fake import FakeDenonAmp
 from stereo.outdoor import OutdoorController, PlugSwitch
 from stereo.receivers.supervisor import ReceiverSupervisor
+from stereo.serial.amp import SerialAmp
+from stereo.serial.fake import FakeDenon, FakeLink
 
 log = logging.getLogger("stereo.app")
 
@@ -104,6 +107,8 @@ class App:
         self._stopping = False
         self.fake_amp: FakeDenonAmp | None = None
         """With `ir.transport = "fake"`: the model amp the fake transport plays into."""
+        self.fake_serial: FakeDenon | None = None
+        """With `amp.driver = "serial"` and `amp.serial.device = "fake"`: the model amp."""
 
     def stop(self) -> None:
         self._stop.set()
@@ -129,11 +134,13 @@ class App:
                         on_change=lambda state: controller.on_amp_state(state),
                         on_external=lambda zone, z: controller.on_amp_external(zone, z),
                         on_job_done=lambda job, outcome: controller.on_job_done(job, outcome),
-                        on_connection=bridge.on_ir_connection,
+                        on_connection=bridge.on_amp_connection,
                     ),
                 )
                 if isinstance(amp, ButtonAmp):
                     self.fake_amp = amp.fake_amp
+                elif isinstance(amp, SerialAmp) and isinstance(amp.link, FakeLink):
+                    self.fake_serial = amp.link.model
                 outdoor = OutdoorController(
                     cfg.targets, self._plug, clock, standby_delay_s=cfg.schedule.standby_delay_s
                 )
