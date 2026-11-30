@@ -12,8 +12,8 @@ GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw", "HA_TOKEN": "t"}
 APLAY = "null\nhw:CARD=HD,DEV=0\n    X-Fi HD, analog\nhw:CARD=HD,DEV=1\nhw:CARD=OUTDOOR,DEV=0\n"
 AVAHI = (
     "+;eth0;IPv4;Stereo;_airplay._tcp;local\n"
-    '=;eth0;IPv4;Stereo;_airplay._tcp;local;shairport-192-168-1-60-7000.local;192.168.1.60;7000;"x"\n'
-    '=;eth0;IPv4;Outdoor\\032Speakers;_airplay._tcp;local;h.local;192.168.1.60;7002;"x"\n'
+    '=;eth0;IPv4;Stereo;_airplay._tcp;local;shairport-192-168-1-37-7000.local;192.168.1.37;7000;"x"\n'
+    '=;eth0;IPv4;Outdoor\\032Speakers;_airplay._tcp;local;h.local;192.168.1.37;7002;"x"\n'
 )
 
 

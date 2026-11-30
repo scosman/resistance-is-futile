@@ -221,11 +221,11 @@ debounce_ms = 200
 
 [network]
 layout = "ports"               # "ports" (A: one IP, port per target) | "nics" (B: one NIC per target)
-address = "192.168.1.60"       # container IP (layout A)
+address = "192.168.1.37"       # container IP (layout A)
 
 [ha]
-url = "http://192.168.1.10:8123"
-mqtt_host = "192.168.1.10"
+url = "http://192.168.1.31:8123"
+mqtt_host = "192.168.1.31"
 mqtt_port = 1883
 discovery_prefix = "homeassistant"
 ```

@@ -32,8 +32,8 @@ The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) is brought
 - Copy `proxmox/` and `irtx/deploy/` to the host, keeping their layout, and run the container script with `--lirc`. From `stereo_v2/software` on the Mac:
 
   ```sh
-  rsync -aR proxmox irtx/deploy root@proxmox:stereo/
-  ssh root@proxmox stereo/proxmox/create-container.sh --ctid 120 --ip 192.168.1.60/24 --gw 192.168.1.1 --lirc
+  rsync -aR proxmox irtx/deploy root@cellar:stereo/
+  ssh root@cellar stereo/proxmox/create-container.sh --ctid 120 --ip 192.168.1.37/24 --gw 192.168.1.1 --lirc
   ```
 
   This uses the address in `config/common.toml` (`network.address`). For network layout B, add `--extra-nics N`; see `--help`. `--lirc` runs `irtx/deploy/host/install-host.sh` (loads `mceusb` at boot, udev symlink `/dev/lirc-mce`) and passes `/dev/lirc-mce` into the container (`irtx/deploy/lxc/lirc-passthrough.sh`). For a container created without it, run those two scripts by hand and `pct reboot 120`. The device node is captured at container start: after replugging the transceiver, restart the container.

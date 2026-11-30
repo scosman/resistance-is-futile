@@ -3,10 +3,10 @@
 # through as the whole /dev/snd directory (survives replug and card renumbering), with the
 # gid-29 (audio) idmap so the container's audio group can open the DACs.
 #
-#   ./create-container.sh --ctid 120 --ip 192.168.1.60/24 --gw 192.168.1.1
-#   ./create-container.sh --ctid 120 --ip 192.168.1.60/24 --gw 192.168.1.1 --extra-nics 2
+#   ./create-container.sh --ctid 120 --ip 192.168.1.37/24 --gw 192.168.1.1
+#   ./create-container.sh --ctid 120 --ip 192.168.1.37/24 --gw 192.168.1.1 --extra-nics 2
 #
-# --extra-nics N adds eth1..ethN on the next N addresses (.61, .62, ...) for network layout B,
+# --extra-nics N adds eth1..ethN on the next N addresses (.38, .39, ...) for network layout B,
 # plus the ARP/rp_filter sysctls that several NICs on one subnet need.
 #
 # --lirc also sets up the MCE USB IR transceiver (ir.transport = "lirc"): mceusb at boot
