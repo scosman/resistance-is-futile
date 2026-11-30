@@ -69,3 +69,7 @@ Each run: zone on, -40 dB preset, then the pattern. A press is ~154 ms of frames
 Result: `ir.press_gap_ms = 100`. A 4-press chunk is now about 1 s.
 
 - A too-short gap doesn't lose presses: the amp sees a held key and accelerates (3.15× the climb at 75 ms). `test-volume`'s cap check allows for only 2× (see [`BACKLOG.md`](BACKLOG.md)).
+
+## Settle delay (L2, `stereo ir test-settle`, USB/LED, 2026-11-30)
+
+Main from standby (Zone 2 off), 20 volume ups every 500 ms from -40 dB: the display ended at -36.0 dB, so the first 12 were ignored: **~6 s settle**, the same as the bench test. `amp.settle_s = 7.0` stays (1 s margin).
