@@ -14,7 +14,7 @@ from stereo.amp.ir_driver import IrAmpDriver
 from stereo.amp.model import SAFE_LEVEL, AmpState, LevelRange, ZoneDesired, ZoneId, ZoneState
 from stereo.amp.reconciler import AmpReconciler, Job, JobOutcome
 from stereo.clock import FakeClock
-from stereo.config import Config, validate_config
+from stereo.config import SOFTWARE_ROOT, Config, read_config_data, validate_config
 from stereo.ir.codec import Code
 from stereo.ir.codes import CODES, INPUTS, PRESET_CMDS, ZONE_CMDS
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, FakeZoneState
@@ -26,6 +26,18 @@ CODE_NAMES: dict[Code, str] = {code: cmd.value for cmd, code in CODES.items()} |
     for zone, inputs in INPUTS.items()
     for name, code in inputs.items()
 }
+
+
+TEST_IR_TIMING = {"press_gap_ms": 300, "chunk_presses": 4}
+"""The IR timing the amp and controller tests are written for; the shipped values are live
+measurements (TEST_RESULTS.md) and can change without touching the tests."""
+
+
+def shipped_config_data(name: str) -> dict[str, Any]:
+    """Raw merged data of a shipped config, with the test IR timing; safe to mutate."""
+    data = copy.deepcopy(read_config_data(SOFTWARE_ROOT / "config" / name))
+    data["ir"] |= TEST_IR_TIMING
+    return data
 
 
 def make_config(base: dict[str, Any], **zones: dict[str, Any]) -> Config:

@@ -14,6 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
+from amp.rig import shipped_config_data
 from amp.test_reconciler_properties import (
     CONFIG,
     LOW_CAP_CONFIG,
@@ -27,13 +28,13 @@ from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, ru
 
 from stereo.amp.model import ZoneId
 from stereo.clock import FakeClock
-from stereo.config import SOFTWARE_ROOT, Config, load_config
+from stereo.config import Config, validate_config
 from stereo.control.store import SavedState
 from stereo.events import HaCommand
 
 from .rig import ControllerRig
 
-OPTION2: Config = load_config(SOFTWARE_ROOT / "config" / "option2.toml")
+OPTION2: Config = validate_config(shipped_config_data("option2.toml"), source="option2")
 
 RECEIVER_KINDS = ["active_start", "active_end", "pause", "resume", "process_exited"]
 VOLUMES = st.one_of(

@@ -8,14 +8,14 @@ from hypothesis import strategies as st
 
 from stereo.amp.model import AmpState, LevelRange, ZoneDesired, ZoneId, ZoneState, db_to_level
 from stereo.amp.reconciler import FixJob, NightlyJob, RepairJob
-from stereo.config import SOFTWARE_ROOT, Config, load_config, read_config_data, validate_config
+from stereo.config import Config, validate_config
 from stereo.ir.codes import DENON_TOP_DB
 from stereo.ir.fake import FakeDenonAmp, FakeZoneState
 
-from .rig import MAIN, ZONE2, Rig
+from .rig import MAIN, ZONE2, Rig, shipped_config_data
 
-CONFIG: Config = load_config(SOFTWARE_ROOT / "config" / "option1.toml")
-_low_cap = read_config_data(SOFTWARE_ROOT / "config" / "option1.toml")
+CONFIG: Config = validate_config(shipped_config_data("option1.toml"), source="option1")
+_low_cap = shipped_config_data("option1.toml")
 _low_cap["amp"]["zones"]["zone2"]["cap_db"] = -45.0
 LOW_CAP_CONFIG: Config = validate_config(_low_cap, source="low cap")
 """Zone 2 capped below -40 dB: an anchor may then jump up to the cap at most, not to -40 dB."""
