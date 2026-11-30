@@ -112,3 +112,4 @@ The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lir
 - **MacBook onboard audio (card `PCH`, CS8409):** no playback volume or switch controls; on this MacBook the headphone jack is behind a second codec the mainline driver doesn't set up. Not used.
 - Decision: a second USB DAC (`CARD=OUTDOOR`), with shairport-sync software volume.
 - Homebridge at 192.168.1.28:8581: Homebridge 2.0.2, homebridge-config-ui-x 5.23.0; `sessionTimeout` 788400000 s (25 years), not inactivity-based, so one login token lasts. `/api/auth/check` and `/api/accessories/<id>` need the token (401 without).
+- **Plug (2026-11-30):** TP-Link HS103 "Outdoor speakers" (Homebridge "Plug 2", `plug_accessory` `091918d4…966e`; the "Outdoor Speakers" switch is an old dummy). `HomebridgeRest.switch` from the container: off/on, state read back each time, and the user's dashboard followed both. Left off.
