@@ -1,11 +1,12 @@
 # Live stage: option1.toml without the outdoor target, which is deferred (no outdoor DAC
 # plugged in yet; the plug is in Homebridge, not HA). Arrays replace on include, so this
-# list is the whole target list. Remove this file and go back to option1.toml in L3.
+# list is the whole target list. The AirPlay name is a placeholder while the old system
+# runs. Remove this file and go back to option1.toml in L3.
 include = "option1.toml"
 
 [[targets]]
 key = "stereo"
-name = "Stereo"
+name = "New Stereo"            # placeholder: the old system uses "Stereo"
 kind = "denon"
 zones = ["main", "zone2"]
 zone2_offset_db = -11.5
