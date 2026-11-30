@@ -36,7 +36,10 @@ STABLE_DEVICE_NAME = "lirc-mce"
 EXPECTED_DRIVER = "mceusb"
 
 # Kernel limits for one write (drivers/media/rc/lirc_dev.c): at most LIRCBUF_SIZE (1024) values,
-# odd count, and at most IR_MAX_DURATION (500 ms) in total. Phase 2 tunes these for mceusb.
+# odd count, and at most IR_MAX_DURATION (500 ms) in total. Measured on the OVU4003 (mceusb,
+# kernel 6.17, 2026-11-29): mceusb adds no limit of its own: 1023 timings and 499 ms accepted,
+# 1025 and 501 ms EINVAL, a single 498 ms space accepted (so no max_space_us), and the write
+# blocks for the air time plus 1-7 ms.
 KERNEL_MAX_TIMINGS = 1023
 KERNEL_MAX_SEND_DURATION_US = 500_000
 
