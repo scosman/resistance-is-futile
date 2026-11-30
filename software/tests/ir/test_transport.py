@@ -173,7 +173,7 @@ async def test_missing_action_stays_disconnected(
     await rig.reconnect.connect()
     assert not rig.transport.connected
     assert rig.connection_events == []
-    assert "flash esphome/stereo-ir-thin.yaml" in caplog.text
+    assert "flash a send_raw firmware" in caplog.text
     assert caplog.records[-1].levelno == logging.ERROR
 
 
@@ -192,7 +192,7 @@ async def test_unusable_action_stays_disconnected(
     await rig.reconnect.connect()
     assert not rig.transport.connected
     assert message in caplog.text
-    assert "flash esphome/stereo-ir-thin.yaml" in caplog.text
+    assert "flash a send_raw firmware" in caplog.text
     assert not rig.client.disconnected  # needs a reflash, not a reconnect
 
 

@@ -1,6 +1,6 @@
 # stereo
 
-The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host, or a thin ESP32 transmitter; `ir.transport` in the config picks one) and the outdoor amp switched by a Home Assistant smart plug. Spec: [`specs/projects/ir_poc/`](specs/projects/ir_poc/).
+The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host) and the outdoor amp switched by a Home Assistant smart plug. Spec: [`specs/projects/ir_poc/`](specs/projects/ir_poc/).
 
 | Path | What |
 | --- | --- |
@@ -11,7 +11,6 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 | `systemd/` | `stereo.service` and the `nqptp` drop-in, installed by `install.sh` |
 | `proxmox/create-container.sh` | Creates the container on the Proxmox host |
 | `irtx/` | The LIRC (MCE USB) transmitter package `stereo` uses for `ir.transport = "lirc"`, with its own checks; `irtx/deploy/` sets up the host and the container passthrough |
-| `../../esphome/stereo-ir-thin.yaml` | Firmware for the ESP32 IR transmitter |
 | `TEST_RESULTS.md` | Live-stage findings and measured values (transmitter paths, limits, timings) |
 | `BACKLOG.md` | Enhancements and known minor issues, not scheduled |
 | `tests/` | `uv run pytest`; `tests/install/install_test.sh` is the slow Docker install test |
@@ -24,7 +23,7 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 - Create a local HA user `stereo`. Mosquitto accepts HA users, so its username and password are the MQTT login. Log in as it once and create a long-lived access token (profile, Security).
 - Check the outdoor smart plug's entity ID matches `plug_entity` in the config (`switch.outdoor_amp`).
 
-The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) is brought up and tested first; the ESP32 comes after it (step 5).
+The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) drives the Denon.
 
 ### 2. Proxmox host
 
@@ -76,21 +75,9 @@ ir-ctl -d /dev/lirc-mce --features  # independent of irtx (v4l-utils)
 
 The full list (mceusb limits, path A vs B) is L1 in [`implementation_plan.md`](specs/projects/ir_poc/implementation_plan.md); `irtx/deploy/README.md` has the device details.
 
-### 5. ESP32 (after the USB tests)
+The ESP32 IR blaster is out (see `BACKLOG.md`); the `esphome` transport code stays, unused.
 
-Flash it on the Mac. The device still runs `esphome/stereo-ir.yaml` on ESPHome 2023.6. The thin config needs current ESPHome:
-
-```sh
-pip3 install -U esphome          # or: uv tool install esphome
-esphome config esphome/stereo-ir-thin.yaml
-esphome run esphome/stereo-ir-thin.yaml
-```
-
-`esphome run` offers OTA to 192.168.1.229. If OTA from the old firmware fails, plug the S2 mini into the Mac and pick its serial port instead. The thin firmware has no web UI. Home Assistant keeps the legacy switches and bench buttons (same device name); they are removed in L3.
-
-The IR tools take `--transport esphome` to use it without changing the config. To run the service on it, set `ir.transport = "esphome"` in `config/common.toml` and `systemctl restart stereo`; swapping back is the same one-line change.
-
-L2 (IR timing and settle tests on both transmitters, AirPlay checks) and L3 (choose the transmitter, final config) are in [`implementation_plan.md`](specs/projects/ir_poc/implementation_plan.md).
+L2 (IR timing and settle tests, AirPlay checks) and L3 (final config, cutover) are in [`implementation_plan.md`](specs/projects/ir_poc/implementation_plan.md).
 
 ## Updates
 
