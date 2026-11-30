@@ -22,7 +22,19 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
 6. **Confirmed (2026-11-30), TX/RX resolved:** CX901 pin 3 = processor pin 31 (TXD1, processor transmit); CX901 pin 4 = processor pin 32 (RXD1, processor receive). Path: pin 31 → JV21 → series resistors (R162–R165 group) → CX901 pin 3; pin 32 → JV20 → series resistors → CX901 pin 4. The two traces run side by side and never cross (foil drawing p.94: `images/user/cx901_trace_31_32_*.png`, `images/user/jv20_jv21_traced.png`). Each jumper feeds two resistors in the group, so continuity from CX901 to the processor side reads through a resistor, not a beep.
    - **IC104 cross-check (confirmed 2026-11-30):** the same two signals continue to the empty HIN202 footprint: processor pin 31 → IC104 pin 11 (T1IN), IC104 pin 12 (R1OUT) → processor pin 32. The 2308CI uses channel 1, and the direction fits (CPU transmit into the converter's transmit input, converter's receive output into CPU receive), which independently confirms 31 = TX, 32 = RX. In the R162–R165 group, counted from the top of the drawing, resistor 1 carries pin 31 to IC104 and resistor 3 carries pin 32; by elimination resistors 2 and 4 feed CX901 pins 3 and 4 (resistor 2 → pin 3 also seen directly). Which designator sits in which position is not known. Traced manually with a flood-fill tool (`images/user/ic104_trace_31_32_board.png`).
    - Pin numbering: "pin N" always means the Nth pad counted from the top of the p.94 foil drawing, which is from the bottom on the real board. These are **not** JST pin numbers; which way round the header is fitted is unknown.
-7. Pin 5 joins a board-wide copper fill that also forms the shared side of the processor's decoupling capacitors (C149–C154), so it is most likely ground.
+7. **CX901 pin 5 = ground, and pin 7 = 5V through R175 (both "pretty sure" from the drawings, 2026-11-30; the meter confirms).**
+   - Pin 5 sits on the board's largest copper fill, which runs along the whole bottom edge of the main CPU board and forms one side of the processor's decoupling capacitors (C149–C154). It does not share copper with the processor's VSS pins (14, 64; each is on its own island), so the grounds must join through wire jumpers that the copper alone doesn't show.
+   - Pin 7: processor VCC1 (pin 16) and VCC2 (pin 62) share one copper net (with pin 17, NMI, tied high), which runs to a land by C131. Jumper JV28 (15.0 mm) joins that land to the big land left of D108, which reaches pin 7's copper through R175. Pin 7's copper also runs to R901. So pin 7 is resistor-fed 5V (a pull-up or a current-limited supply for the programming jig), not a supply: never connect it. It will still read ~5 V on a meter with nothing attached.
+   - Traced by the user with a flood-fill tool (`images/user/cx901_pin5_gnd_pin7_5v.png`: green = pin 5 fill, magenta = pin 7 path), and checked by flood-filling the copper-only 600 dpi foil scan from the manual (p.94) with the p.93 jumpers overlaid (`images/cx901_jumpers_copper_check.png`). Processor pin functions from the manual's IC105 pin diagram (p.57): VSS 14 and 64, VCC1 16, VCC2 62, AVSS 96, AVCC 99.
+   - The same check rules out a TX/RX short to 5V: JV21 and JV20 end on their own lands, separate from the 5V land next to them.
+
+   | CX901 pin (from top of p.94) | Signal | Confidence |
+   | --- | --- | --- |
+   | 3 | Processor TX (pin 31, TXD1) | Strongly confirmed (drawing + IC104 cross-check); still test |
+   | 4 | Processor RX (pin 32, RXD1) | Strongly confirmed; still test |
+   | 5 | Ground | Pretty sure; meter |
+   | 7 | 5V through R175 (do not connect) | Pretty sure; meter |
+   | 1, 2, 6, 8, 9, 10 | Unknown (likely programming-mode lines; leave alone) | |
 8. The board lies flat behind the heatsink on the right-hand side (seen from the front). CX901 is visible in the manual's Picture A (p.14) from the side, behind the PWB holder; the side panel comes off.
 9. Logic is 5V: processor VCC is marked +5V, the 2308CI's HIN202 runs at 5V, and the board has 5V regulators (PQ050DNA1ZPH) but no 3.3V one.
 10. "KR-PH": JST's KR (IDC) and PH (crimp) 2.0 mm plugs share the same B*B-PH-K headers. Denon part 205 0375 000 is "10P CON.BASE(KR-PH)" across many models. The CX901 footprint (21.9 × 4.5 mm) matches B10B-PH-K, vertical. Mating plug: PHR-10 + SPH-002T-P0.5S.
@@ -31,7 +43,7 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
 
 - Assumed the 888 had an RS-232 port (wrong; rear panel shows none).
 - First pin-31/32 diagram was off by one pad (fixed in `images/ic105_annotated.png`).
-- Thought pin 5 was the 5V pull-up rail; copper evidence now points to ground. The meter decides.
+- Thought pin 5 was the 5V pull-up rail; copper evidence now points to ground, and the resistor-fed 5V is pin 7. The meter decides.
 - Initially thought the main CPU board sat under the back-panel boards; manual photos show it behind the heatsink.
 
 ## Remaining risk
@@ -45,6 +57,8 @@ The firmware could use a model-select input to disable serial on the 888. The AV
 | `images/ic105_annotated.png` | Processor IC105 (foil side, p.94) with pins 1, 31, 32, 41, 42 marked |
 | `images/ic104_annotated.png` | Empty IC104 (HIN202) footprint with pin numbers |
 | `images/user/ic104_trace_31_32_board.png` | Whole board (foil side): processor pins 31 (red) and 32 (blue) traced to IC104 pins 11 and 12, and into the R162–R165 group |
+| `images/user/cx901_pin5_gnd_pin7_5v.png` | Foil drawing: pin 5 on the big ground fill (green), pin 7 to processor VCC via JV28 and R175 (magenta) |
+| `images/cx901_jumpers_copper_check.png` | Copper-only manual scan, one colour per copper island, with JV21, JV20, JV28 overlaid: the pin 7 path and no TX/RX-to-5V short |
 | `images/cx901_context.png` | CX901 header on the component side (p.93) |
 | `images/side_top.png`, `images/side_bottom.png` | Whole main CPU board, both sides, key parts marked |
 | `images/top_cx901_area.png`, `images/pictureI_cx901.png` | Approximate CX901 location in the manual's photos |

@@ -4,7 +4,7 @@
 
 Goal: add serial (Denon RS-232 protocol) control to the AVR-888 by tapping the main processor's serial lines at the unused header CX901, so Home Assistant can set exact volume, power and input. The 888 runs the same firmware as the AVR-2308CI (CPU part 00D GEN 8610) but omits the serial chip and DB-9 port.
 
-Current working pinout (CX901, counted from the top of the p.94 foil drawing = from the bottom on the real board and in the manual photo; not JST pin numbers): **pin 3 = processor TX (pin 31, TXD1), pin 4 = processor RX (pin 32, RXD1), confirmed from the drawing (2026-11-30)**; pin 5 = probably ground (to confirm).
+Current working pinout (CX901, counted from the top of the p.94 foil drawing = from the bottom on the real board and in the manual photo; not JST pin numbers): **pin 3 = processor TX (pin 31, TXD1), pin 4 = processor RX (pin 32, RXD1), strongly confirmed from the drawings (2026-11-30)**; pin 5 = ground and pin 7 = 5V through R175 (pretty sure from the drawings; never connect pin 7). Meter checks still confirm all four. Details: docs/FINDINGS.md items 6–7.
 
 Background and evidence: see [docs/FINDINGS.md](docs/FINDINGS.md).
 
@@ -49,8 +49,8 @@ A working serial link is useless if the software side doesn't come together, so 
 - [ ] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
 - [ ] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
 - [ ] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
-- [ ] Ground: continuity from each candidate pin to the chassis, starting with pin 5. Also confirm pins 3 and 4 do NOT beep to ground.
-- [ ] TODO: plan for finding VCC/5V among the other pins.
+- [ ] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
+- [ ] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 3 ≈ 5 V (UART idles high), pin 5 = 0 V. Note any other pin at 5 V and keep clear of it.
 
 ## 4. Live test and install
 
