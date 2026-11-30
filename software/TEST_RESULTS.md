@@ -84,4 +84,11 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 - **Amp setting needed:** main had no sound on CD because a digital input was assigned to CD (the selector showed "DIGITAL"); Zone 2 always plays analog. Fixed on the amp: Input Setup → Digital In Assign → CD = OFF. Required for audio path A.
 - **iPhone volume buttons:** both zones follow; N ups then N downs return to the same level. Speed: chunks of 4 alternate between the zones, so main moves ~1 dB/s while Zone 2 also moves (~2 dB/s alone); a big change takes 10–20 s. Accepted for now.
 - **Siri volume:** works, display exact. Siri percent isn't linear in AirPlay dB at the low end: 30% → -23.92 (linear: -21), main -55.5 / Zone 2 -67.0; 50% → -14.54 (linear: -15), main -36.5 / Zone 2 -48.0.
+- **Pause → standby:** 5 min after the pause, a repair per zone: -40 dB preset, steps back to the pause level (main -51.5, Zone 2 -63), inputs already CD, then ZONE2_OFF and MAIN_OFF (02:05:51–02:06:04). The amp's smart plug showed power use way down.
+- **Resume from standby (fast path):** only MAIN_ON, then ZONE2_ON after the settle; no input or volume codes. Audio back after ~7 s.
+- `ir.chunk_presses = 1` (was 4): chunks only helped the ESP32 (one network call per chunk); LIRC writes one press at a time anyway, so the target is re-read after every press and a reversal starts at the next press.
 - Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
+
+## ESP32: out (2026-11-30)
+
+The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lirc"`) is the transmitter. The ESP32 comparison in L2 is dropped; cleanup is in [`BACKLOG.md`](BACKLOG.md).

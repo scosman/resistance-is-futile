@@ -2,6 +2,27 @@
 
 Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_RESULTS.md`](TEST_RESULTS.md).
 
+## Features
+
+- [ ] **Unplug and remove the ESP32** IR blaster: it's out (the USB transceiver replaces it). Take it off the amp, remove its device and legacy switches from HA, and drop the ESP32 work from L2/L3. The `esphome` transport code can stay.
+- [ ] **Fix the outdoor speakers:** switch the plug through Homebridge (it isn't in HA; `OutdoorController` only calls HA REST), and feed the outdoor amp from the Sound Blaster's headphone amp so volume works. Then add the outdoor target back (delete `config/live.toml`, back to `option1.toml`).
+- [ ] **Separate AirPlay receivers for Kitchen (Zone 2) and Front Room (main)**: Option 2 (`config/option2.toml`). Needs the X-Fi optical out into the Denon's DVD input (with its digital assign) and a live test.
+- [ ] **P2: optical output instead of line out** for the main zone (audio path B: ALSA multi, main on optical). TBD if there is any major benefit.
+- [ ] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping (the parked plan); `AmpDriver` is the seam.
+- [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
+- [ ] P3: HA status dashboard (functional spec).
+
+## Speed
+
+Volume moves at ~4 presses/s (a press is ~154 ms of frames + the 100 ms gap); in Option 1 main and Zone 2 share them, so main moves ~1 dB/s while Zone 2 also moves.
+
+- [ ] **Main first in Option 1:** step main without alternating with Zone 2 (Zone 2 follows main, so its lag matters less). ~2 dB/s for main.
+- [ ] **Fewer frames per press:** test if the amp takes N, I (~100 ms) instead of N, I, N (~154 ms); ~5 presses/s.
+- [ ] **Preset jump down:** for a large move down while playing, the -40 / -20 dB preset is a drop (allowed), then step the rest. Not for moves up (safety).
+
+## Known issues
+
+- [ ] "metadata buffer overflow, dropped" warnings (6–8 at a time, 64 KB parser buffer) at AirPlay session start and pause, with cover art already off. Events still arrive. Log the item type/code on overflow to find what's big.
 - [ ] **Split IR emitters: LED for the ON commands, cable for the rest.** REMOTE CONTROL IN (path A, cable on emitter 2) ignores MAIN_ON / POWER_ON in standby, so only the front-window LED (emitter 1) can wake the amp; for now everything goes through the LED (`ir.lirc.emitters = "1"`). If the LED is unreliable for volume, send wake codes on the LED and everything else on the cable, never both (one frame on both inputs may count twice). Sketch: irtx `LircTransmitter.send()` takes an optional emitter override (it sets the mask per send already); `[ir.lirc] wake_emitters`; `IrTransport.send(..., wake=False)` set by `IrAmpDriver` for MAIN_ON / ZONE2_ON / POWER_ON (ESPHome and fake ignore it). About 50–80 lines with tests.
 - [ ] `LircConfig.max_send_duration_us` accepts 0 and values above 500000 (the kernel rejects writes over 500 ms).
 - [ ] The lirc transport isn't rechecked while idle: an unplugged transceiver shows as connected until the next send fails.
