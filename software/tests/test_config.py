@@ -277,7 +277,7 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
         _target(1, output="stereo_both"),
         'targets[1].output: "stereo_both"',
     ),
-    "outdoor without plug": (_drop(1, "plug_entity"), "targets[1].plug_entity: required"),
+    "outdoor without plug": (_drop(1, "plug_accessory"), "targets[1].plug_accessory: required"),
     "outdoor missing volume": (
         _drop(1, "volume_max_db", "volume_range_db"),
         "targets[1].volume_max_db: required",
@@ -287,7 +287,7 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
         _target(1, zones=["main"]),
         "targets[1].zones: outdoor targets drive no",
     ),
-    "denon with plug": (_target(0, plug_entity="switch.x"), "targets[0].plug_entity: only allowed"),
+    "denon with plug": (_target(0, plug_accessory="x"), "targets[0].plug_accessory: only allowed"),
     "denon without zones": (_target(0, zones=[]), "targets[0].zones: a denon target must drive"),
     "duplicate zones on target": (
         _target(0, zones=["main", "main"]),
@@ -362,7 +362,10 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
         lambda d: d["record_player"].update(input="usb", zones=["main", "zone2"]),
         "record_player.input: zone2 has no input 'usb'",
     ),
-    "ha url scheme": (lambda d: d["ha"].update(url="192.168.1.10:8123"), "ha.url"),
+    "homebridge url scheme": (
+        lambda d: d["homebridge"].update(url="192.168.1.28:8581"),
+        "homebridge.url",
+    ),
     "mqtt port range": (lambda d: d["ha"].update(mqtt_port=70000), "ha.mqtt_port"),
 }
 
@@ -415,8 +418,10 @@ def test_load_environment_prefers_process_env(tmp_path: Path) -> None:
 
 
 def test_secrets_from_env_treats_empty_as_missing() -> None:
-    secrets = Secrets.from_env({"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "", "HA_TOKEN": "t"})
-    assert secrets == Secrets(mqtt_username="stereo", ha_token="t")
+    secrets = Secrets.from_env(
+        {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "", "HOMEBRIDGE_TOKEN": "t"}
+    )
+    assert secrets == Secrets(mqtt_username="stereo", homebridge_token="t")
 
 
 def test_env_example_lists_every_key(software_root: Path) -> None:
@@ -425,7 +430,7 @@ def test_env_example_lists_every_key(software_root: Path) -> None:
         "STEREO_CONFIG",
         "MQTT_USERNAME",
         "MQTT_PASSWORD",
-        "HA_TOKEN",
+        "HOMEBRIDGE_TOKEN",
         "ESPHOME_NOISE_PSK",
     }
     assert load_config(software_root / env["STEREO_CONFIG"]).targets

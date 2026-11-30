@@ -14,7 +14,7 @@ from .rig import FakePlug
 
 CFG = load_config(SOFTWARE_ROOT / "config" / "option1.toml")
 DELAY = CFG.schedule.standby_delay_s
-PLUG = "switch.outdoor_amp"
+PLUG = "OUTDOOR_PLUG_UNIQUE_ID"
 
 
 class Outdoor:

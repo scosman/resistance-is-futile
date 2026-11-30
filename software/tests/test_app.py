@@ -1,5 +1,5 @@
 """End to end: the whole service in virtual time, with the fake IR transport and amp, real
-`fake_shairport.py` children, the fake MQTT broker and Home Assistant's REST API mocked."""
+`fake_shairport.py` children, the fake MQTT broker and the Homebridge REST API mocked."""
 
 import asyncio
 import contextlib
@@ -19,7 +19,7 @@ from stereo.app import App, Paths, serve
 from stereo.clock import FakeClock
 from stereo.config import Config, Secrets, validate_config
 from stereo.ha.mqtt import OFFLINE, ONLINE, STATE_TOPIC, STATUS_TOPIC, FakeBroker, FakeMqttClient
-from stereo.ha.rest import HaRest
+from stereo.homebridge import HomebridgeRest
 from stereo.ir.codes import CODES, Cmd
 from stereo.ir.fake import FakeDenonAmp, FakeIrTransport
 from stereo.ir.lirc import LircTransport
@@ -45,8 +45,10 @@ class AppRig:
         self.paths.run_dir.mkdir(parents=True, exist_ok=True)
         self.clock = FakeClock()
         self.broker = broker
-        self.ha_calls: list[tuple[str, Any]] = []
-        self.rest = HaRest(cfg.ha.url, "token", transport=httpx.MockTransport(self._ha))
+        self.plug_calls: list[tuple[str, Any]] = []
+        self.rest = HomebridgeRest(
+            cfg.homebridge.url, "token", transport=httpx.MockTransport(self._homebridge)
+        )
         self.app = App(
             cfg,
             Secrets(),
@@ -57,9 +59,9 @@ class AppRig:
         )
         self.task: asyncio.Task[Any] | None = None
 
-    def _ha(self, request: httpx.Request) -> httpx.Response:
-        self.ha_calls.append((request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json=[])
+    def _homebridge(self, request: httpx.Request) -> httpx.Response:
+        self.plug_calls.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={})
 
     def script(self, key: str, text: str) -> None:
         (self.paths.run_dir / f"{key}.script").write_text(text)
@@ -146,8 +148,11 @@ async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: li
     assert rig.retained("stereo/main/on") == "ON"
     assert rig.retained("stereo/target/stereo/playing") == "ON"
     await rig.until(lambda: rig.retained("stereo/target/outdoor/playing") == "ON")
-    await rig.until(lambda: bool(rig.ha_calls))
-    assert rig.ha_calls == [("/api/services/switch/turn_on", {"entity_id": "switch.outdoor_amp"})]
+    await rig.until(lambda: bool(rig.plug_calls))
+    plug = cfg.target("outdoor").plug_accessory
+    assert rig.plug_calls == [
+        (f"/api/accessories/{plug}", {"characteristicType": "On", "value": True})
+    ]
     assert rig.retained("stereo/record") == "OFF"
 
     # Record Player from HA: phono on main, then back to AirPlay (still playing).

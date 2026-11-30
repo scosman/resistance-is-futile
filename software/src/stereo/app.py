@@ -33,7 +33,7 @@ from stereo.control.controller import Controller
 from stereo.control.store import StateStore
 from stereo.ha.bridge import HaBridge
 from stereo.ha.mqtt import AiomqttClient, MqttClient, MqttStateMirror
-from stereo.ha.rest import HaRest
+from stereo.homebridge import HomebridgeRest
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, FakeZoneState
 from stereo.ir.lirc import LircTransport
 from stereo.ir.transport import EsphomeTransport, IrTransport
@@ -98,10 +98,10 @@ class App:
             password=secrets.mqtt_password,
             clock=self._clock,
         )
-        self._rest: HaRest | None = None
+        self._rest: HomebridgeRest | None = None
         """The REST client this app made (and closes)."""
         if plug is None:
-            plug = self._rest = HaRest(cfg.ha.url, secrets.ha_token)
+            plug = self._rest = HomebridgeRest(cfg.homebridge.url, secrets.homebridge_token)
         self._plug = plug
         self._stop = asyncio.Event()
         self._stopping = False

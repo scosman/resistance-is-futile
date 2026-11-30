@@ -1,7 +1,7 @@
 """`OutdoorController`: the outdoor amp's smart plug follows the outdoor receiver's activity.
 
 On at active start, off after the standby delay. Volume is shairport-sync's own software
-volume, so it is only logged. The plug's state isn't tracked (Home Assistant is the source of
+volume, so it is only logged. The plug's state isn't tracked (Homebridge is the source of
 truth): every transition is sent, and a failed call is retried a few times, then again at the
 next transition.
 """
@@ -21,18 +21,18 @@ log = logging.getLogger("stereo.outdoor")
 
 
 class PlugError(Exception):
-    """The plug couldn't be switched (HA unreachable, bad token, ...)."""
+    """The plug couldn't be switched (Homebridge unreachable, bad token, ...)."""
 
 
 class PlugSwitch(Protocol):
-    async def switch(self, entity_id: str, on: bool) -> None:
+    async def switch(self, accessory_id: str, on: bool) -> None:
         """Raises PlugError on failure."""
         ...
 
 
 @dataclass
 class _Plug:
-    entity: str
+    accessory: str
     wanted: bool | None = None
     pending: bool = False
     """A transition not yet sent (or being retried)."""
@@ -55,9 +55,9 @@ class OutdoorController:
         self._retries = retries
         self._backoff_s = backoff_s
         self._plugs = {
-            t.key: _Plug(t.plug_entity)
+            t.key: _Plug(t.plug_accessory)
             for t in targets
-            if t.kind == "outdoor" and t.plug_entity is not None
+            if t.kind == "outdoor" and t.plug_accessory is not None
         }
         self._timers = Timers(clock)
         self._wake = asyncio.Event()
@@ -111,7 +111,7 @@ class OutdoorController:
             on = plug.wanted
             assert on is not None  # pending is only set together with wanted
             try:
-                await self._switch.switch(plug.entity, on)
+                await self._switch.switch(plug.accessory, on)
                 return
             except PlugError as e:
                 if attempt == self._retries:

@@ -20,7 +20,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - Proxmox host "cellar": MacBookPro14,3 (15-inch 2017), kernel 6.17.2-1-pve, no built-in optical. Fallbacks: built-in jack (Cirrus CS8409, may need out-of-tree `snd_hda_macbookpro`), Radeon HDMI audio via USB-C adapter.
 - DAC: Sound Blaster X-Fi HD USB (optical + line out). Many spare USB DACs available.
 - Denon AVR-888: main zone = JBL L82s, fed by optical. Zone 2 = Dali Oberons (probably powered by the Denon via amp assign; confirm), must be fed by an analog input (Zone 2 can't play digital sources).
-- Outdoor: vintage amp on a Home Assistant smart plug, fed by a DAC's line out; its volume knob stays fixed. Note (live stage, 2026-11-29): the plug is a TP-Link in Homebridge (`TplinkSmarthome`), not in Home Assistant, so `plug_entity` doesn't exist yet; the outdoor target is deferred (see implementation_plan.md).
+- Outdoor: vintage amp on a Home Assistant smart plug, fed by a DAC's line out; its volume knob stays fixed. Note (live stage, 2026-11-29): the plug is a TP-Link in Homebridge (`TplinkSmarthome`), not in Home Assistant, so the service switches it through the Homebridge REST API (`plug_accessory`), and the outdoor DAC is a second USB DAC (the X-Fi has one analog stream, shared by its line out and headphone jack).
 - IR: existing ESP32 (ESPHome) IR blaster taped to the Denon's front, reflashed once with thin firmware (below).
 - Home Assistant OS runs on the same Proxmox host (another container). Mosquitto broker app installed in HA (2026-11-29). Remaining one-time steps: enable HA's MQTT integration (if not already prompted) and create a dedicated HA user for `stereo`.
 
@@ -31,7 +31,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 3. **IR codec + Denon code table (Python)**: encodes Denon IR codes into timings; named commands: power on/off (discrete), main zone on/off, Zone 2 on/off, input select (discrete), master volume up/down, master volume presets (0 / -20 / -40 dB), Zone 2 volume up/down and presets (if they exist), mute toggle. Builds sequences ("N × up with gap G", "3 up, 1 down × K") and chunks long ones.
 4. **Amp driver interface**: power, zone on/off, input, set exact volume, step, preset. IR implementation now; RS-232 implementation later with no other changes.
 5. **Zone controller / policy service (Python)**: maps AirPlay targets to zones, owns tracked state, decides what to send. Behaviour below.
-6. **Outdoor controller**: turns the smart plug on/off from the outdoor receiver's activity (via Home Assistant).
+6. **Outdoor controller**: turns the smart plug on/off from the outdoor receiver's activity (via Homebridge).
 7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Record Volume" slider, tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
 8. **CLI tools**: IR timing test, send-any-named-code test (see Tools).
 
@@ -42,7 +42,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - **One service**: `uv run stereo` reads the config, generates each shairport-sync config at startup, launches and supervises one instance per target, and runs the IR/policy logic. NQPTP runs as its own small system service (privileged ports, shared). Both installed by the install script; nothing else to configure.
 - **Install, two steps**: (1) on the Proxmox host, `./proxmox/create-container.sh` creates the container (N interfaces, USB DAC passthrough) via `pct`; (2) in the container, `git clone … && ./install.sh`: idempotent; apt packages, pinned shairport-sync and NQPTP builds, `uv sync`, `stereo` + NQPTP services, `.env` from a template.
 - **Updates**: `git pull && systemctl restart stereo` (or a `stereo update` wrapper).
-- **Secrets**: git-ignored `.env` (MQTT credentials, HA token), template in the repo.
+- **Secrets**: git-ignored `.env` (MQTT credentials, Homebridge token), template in the repo.
 - **Runtime state**: tracked amp volume/power stored as retained MQTT messages, so a rebuilt container picks it up; if lost, the next fix/repair re-anchors.
 - **External services**: Home Assistant (HAOS) runs on the same Proxmox host in another container. MQTT broker: the official Mosquitto broker app in Home Assistant (Settings → Apps), plus HA's MQTT integration, installed 2026-11-29; remaining one-time setup: MQTT integration + a dedicated HA user for `stereo`. `stereo` logs in with a dedicated HA user and connects to both over the network. MQTT is used for the HA side (MQTT-discovery entities, retained state); `stereo` reads shairport-sync events directly from the processes it supervises.
 - **Agent-friendly**: `stereo doctor` (DACs present, ESP32 reachable, MQTT/HA reachable, each receiver advertising, effective config); `--dev` foreground mode with readable logs; journal logs; CLI tools run against the live config.

@@ -18,7 +18,7 @@ SHAIRPORT_VERSION = "5.6.3"
 NQPTP_VERSION = "1.2.9"
 SMI = "smi11"
 """NQPTP shared-memory interface; a mismatch makes shairport-sync exit at startup."""
-REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD", "HA_TOKEN")
+REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD", "HOMEBRIDGE_TOKEN")
 SERVICE_USER = "stereo"
 """Owner of stereo.service. Container root can't open /dev/snd (its host owner is unmapped),
 so the audio check runs as this user, who is in the audio group."""
@@ -68,7 +68,7 @@ async def run_checks(
     check_ir: Check,
     lirc_health: LircHealth,
     check_mqtt: Check,
-    check_ha: Check,
+    check_homebridge: Check,
 ) -> list[CheckResult]:
     """`check_ir` is the ESP32 connection, used with `ir.transport = "esphome"`; `lirc_health`
     with `"lirc"`."""
@@ -85,7 +85,7 @@ async def run_checks(
         await check_outputs(runner, cfg),
         *await check_ir_transport(cfg, check_ir, lirc_health),
         await _network("MQTT login", check_mqtt),
-        await _network("Home Assistant REST", check_ha),
+        await _network("Homebridge REST", check_homebridge),
     ]
     running = await unit_active(runner, "stereo")
     if running:

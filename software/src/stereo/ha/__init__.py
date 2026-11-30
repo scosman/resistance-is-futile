@@ -1,1 +1,1 @@
-"""Home Assistant: MQTT discovery entities, the retained state mirror, REST for the plug."""
+"""Home Assistant: MQTT discovery entities and the retained state mirror."""

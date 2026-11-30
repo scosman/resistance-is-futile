@@ -8,7 +8,7 @@ from stereo import doctor
 from stereo.config import Config, validate_config
 from stereo.doctor import CheckResult, run_checks
 
-GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw", "HA_TOKEN": "t"}
+GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw", "HOMEBRIDGE_TOKEN": "t"}
 APLAY = "null\nhw:CARD=HD,DEV=0\n    X-Fi HD, analog\nhw:CARD=HD,DEV=1\nhw:CARD=OUTDOOR,DEV=0\n"
 AVAHI = (
     "+;eth0;IPv4;Stereo;_airplay._tcp;local\n"
@@ -59,7 +59,7 @@ async def checks(cfg: Config, runner: Runner, env: dict[str, str] = GOOD_ENV, **
         "check_ir": ok_check(),
         "lirc_health": no_lirc,
         "check_mqtt": ok_check(),
-        "check_ha": ok_check(),
+        "check_homebridge": ok_check(),
     } | kw
     results = await run_checks(cfg, env, runner=runner, **network)
     return {r.name: r for r in results}
@@ -88,7 +88,7 @@ async def test_failures_are_reported(cfg: Config) -> None:
         cfg, runner, env={"MQTT_USERNAME": "stereo"}, check_mqtt=ok_check("refused")
     )
     detail = {name: (r.status, r.detail) for name, r in results.items()}
-    assert detail[".env"] == ("fail", "missing MQTT_PASSWORD, HA_TOKEN")
+    assert detail[".env"] == ("fail", "missing MQTT_PASSWORD, HOMEBRIDGE_TOKEN")
     assert detail["shairport-sync"] == ("fail", "not installed (run install.sh)")
     assert detail["nqptp"][0] == "fail" and "needs 1.2.9, smi11" in detail["nqptp"][1]
     assert detail["services"] == ("fail", "not active: avahi-daemon")

@@ -5,7 +5,7 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 ## Features
 
 - [ ] **Unplug and remove the ESP32** IR blaster: it's out (the USB transceiver replaces it). Take it off the amp, remove its device and legacy switches from HA, and drop the ESP32 work from L2/L3. The `esphome` transport code can stay.
-- [ ] **Fix the outdoor speakers:** switch the plug through Homebridge (it isn't in HA; `OutdoorController` only calls HA REST), and feed the outdoor amp from the Sound Blaster's headphone amp so volume works. Then add the outdoor target back (delete `config/live.toml`, back to `option1.toml`).
+- [ ] **Fix the outdoor speakers** (in progress): the plug is switched through Homebridge (`HomebridgeRest`, done). Audio: a second USB DAC, not the X-Fi headphone jack (one analog stream, the same audio as the line out); volume is shairport's software volume. Left: plug in the DAC, set `plug_accessory`, add the outdoor target back (delete `config/live.toml`, back to `option1.toml`), live test.
 - [ ] **Separate AirPlay receivers for Kitchen (Zone 2) and Front Room (main)**: Option 2 (`config/option2.toml`). Needs the X-Fi optical out into the Denon's DVD input (with its digital assign) and a live test.
 - [ ] **P2: optical output instead of line out** for the main zone (audio path B: ALSA multi, main on optical). TBD if there is any major benefit.
 - [ ] **Set the Denon to pure analog unless the input is optical:** for the analog AirPlay path (CD), use the amp's Pure Direct / analog bypass mode, so the signal skips its DSP; keep the normal mode for optical.

@@ -1,6 +1,6 @@
 # stereo
 
-The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host) and the outdoor amp switched by a Home Assistant smart plug. Spec: [`specs/projects/ir_poc/`](specs/projects/ir_poc/).
+The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host) and the outdoor amp switched by a TP-Link smart plug in Homebridge. Spec: [`specs/projects/ir_poc/`](specs/projects/ir_poc/).
 
 | Path | What |
 | --- | --- |
@@ -20,8 +20,34 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 ### 1. Home Assistant (once)
 
 - Enable the MQTT integration for the Mosquitto broker app, if HA hasn't already offered it.
-- Create a local HA user `stereo`. Mosquitto accepts HA users, so its username and password are the MQTT login. Log in as it once and create a long-lived access token (profile, Security).
-- Check the outdoor smart plug's entity ID matches `plug_entity` in the config (`switch.outdoor_amp`).
+- Create a local HA user `stereo`. Mosquitto accepts HA users, so its username and password are the MQTT login.
+
+### 1b. Homebridge (once, after step 3)
+
+The outdoor plug is switched through the Homebridge UI's REST API (`homebridge.url`). Its tokens last `sessionTimeout` (25 years on this Homebridge). Make one in the container, typing the Homebridge login, so the token only goes into `.env`:
+
+```sh
+cd /opt/scosman-home/stereo_v2/software
+sed -i '/^HOMEBRIDGE_TOKEN=/d' .env
+read -r -p 'Homebridge user: ' HB_U; read -r -s -p 'Homebridge password: ' HB_P; echo
+HB_U="$HB_U" HB_P="$HB_P" python3 - >> .env <<'EOF'
+import json, os, sys, urllib.request
+req = urllib.request.Request("http://192.168.1.28:8581/api/auth/login",
+    data=json.dumps({"username": os.environ["HB_U"], "password": os.environ["HB_P"]}).encode(),
+    headers={"Content-Type": "application/json"})
+r = json.load(urllib.request.urlopen(req))
+print(f"HOMEBRIDGE_TOKEN={r['access_token']}")
+print(f"ok, expires in {r['expires_in']} s", file=sys.stderr)
+EOF
+unset HB_U HB_P
+```
+
+Then find the plug's `uniqueId` for `plug_accessory` in the config (lists every accessory with an `On` switch):
+
+```sh
+set -a && . ./.env && set +a && curl -s -H "Authorization: Bearer $HOMEBRIDGE_TOKEN" http://192.168.1.28:8581/api/accessories \
+  | python3 -c 'import json,sys; [print(a["uniqueId"], a.get("serviceName")) for a in json.load(sys.stdin) if any(c.get("type") == "On" for c in a.get("serviceCharacteristics", []))]'
+```
 
 The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) drives the Denon.
 
@@ -54,7 +80,7 @@ The repo is private: when `git clone` asks, give your GitHub username and a read
 
 `install.sh` builds NQPTP 1.2.9 and shairport-sync 5.6.3 from source, which takes a few minutes the first time.
 
-Then fill in `/opt/scosman-home/stereo_v2/software/.env` (MQTT login, HA token, `STEREO_CONFIG`) and:
+Then fill in `/opt/scosman-home/stereo_v2/software/.env` (MQTT login, `STEREO_CONFIG`; `HOMEBRIDGE_TOKEN` is step 1b) and:
 
 ```sh
 systemctl start stereo

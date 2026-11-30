@@ -116,14 +116,14 @@ def test_force_runs_while_the_service_runs_and_reminds_to_fix(service: dict[str,
 
 def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run_checks(cfg: object, env: object, **checks: object) -> list[CheckResult]:
-        assert set(checks) == {"check_ir", "lirc_health", "check_mqtt", "check_ha"}
+        assert set(checks) == {"check_ir", "lirc_health", "check_mqtt", "check_homebridge"}
         return [CheckResult(".env", "ok"), CheckResult("nqptp", "fail", "not installed")]
 
     monkeypatch.setattr(cli, "run_checks", run_checks)
     result = runner.invoke(cli.app, ["doctor", "--config", OPTION1])
     assert result.exit_code == 1
     assert "ok    .env\nFAIL  nqptp: not installed\neffective config:\n" in result.output
-    assert '"plug_entity": "switch.outdoor_amp"' in result.output
+    assert '"plug_accessory": "OUTDOOR_PLUG_UNIQUE_ID"' in result.output
     bad = runner.invoke(cli.app, ["doctor", "--config", "/nonexistent.toml"])
     assert bad.exit_code == 1 and bad.output.startswith("FAIL  config:")
 

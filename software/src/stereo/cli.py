@@ -25,7 +25,7 @@ from stereo.config import (
 )
 from stereo.control.store import from_json
 from stereo.doctor import report, run_checks, run_command, unit_active
-from stereo.ha.rest import HaRest
+from stereo.homebridge import HomebridgeRest
 from stereo.ir import tools
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, HeldKeyError
 from stereo.ir.lirc import LircTransport
@@ -130,7 +130,7 @@ def doctor(config: ConfigOpt = None) -> None:
             check_ir=lambda: _check_ir(cfg, secrets),
             lirc_health=lambda: _lirc_health(cfg),
             check_mqtt=lambda: _check_mqtt(cfg, secrets),
-            check_ha=lambda: _check_ha(cfg, secrets),
+            check_homebridge=lambda: _check_homebridge(cfg, secrets),
         )
     )
     lines, ok = report(results)
@@ -171,10 +171,10 @@ async def _check_mqtt(cfg: Config, secrets: Secrets) -> str | None:
         return f"{cfg.ha.mqtt_host}:{cfg.ha.mqtt_port}: {str(e) or 'timed out'}"
 
 
-async def _check_ha(cfg: Config, secrets: Secrets) -> str | None:
-    rest = HaRest(cfg.ha.url, secrets.ha_token)
+async def _check_homebridge(cfg: Config, secrets: Secrets) -> str | None:
+    rest = HomebridgeRest(cfg.homebridge.url, secrets.homebridge_token)
     try:
-        return await rest.check([t.plug_entity for t in cfg.targets if t.plug_entity])
+        return await rest.check([t.plug_accessory for t in cfg.targets if t.plug_accessory])
     finally:
         await rest.aclose()
 
