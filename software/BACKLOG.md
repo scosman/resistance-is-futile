@@ -12,6 +12,7 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping (the parked plan); `AmpDriver` is the seam.
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
 - [ ] P3: HA status dashboard (functional spec).
+- [ ] **Remove the old stereo automations from HomeKit:** all of them (the old Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, see `../../HomekitAutomations.md`); the new service does it all.
 
 ## Speed
 
