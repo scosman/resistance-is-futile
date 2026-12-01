@@ -426,6 +426,26 @@ async def test_pwon_turns_back_off_a_zone_desired_off(
     assert not rig.model.on(MAIN) and rig.model.on(ZONE2)
 
 
+async def test_wake_sets_the_resume_level_before_switching_a_zone_back_off(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await started(make_rig, power=True, zones=zones((True, "CD", -60.0), (True, "CD", -30.0)))
+    rig.amp.set_desired(MAIN, on("cd", -60.0), playing=True)
+    rig.amp.set_desired(ZONE2, on("cd", -30.0), playing=True)
+    await rig.settle()
+    rig.model.remote_power(None, False)  # standby from the remote: both zones stay remembered on
+    await rig.settle()
+    rig.amp.set_desired(MAIN, off("cd", -60.0), playing=False)
+    rig.amp.set_desired(ZONE2, off("cd", -50.0), playing=False)
+    await rig.settle()
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("cd", -60.0), playing=True)
+    await rig.settle()
+    assert rig.sets_since(mark) == ["PWON", "Z230", "Z2OFF"]  # Zone 2 counts from -80 dB
+    assert rig.model.on(MAIN) and not rig.model.on(ZONE2)
+    assert rig.model.zones[ZONE2].level == dbl(-50.0)
+
+
 async def test_adopt_during_power_on_keeps_the_input_to_send(
     make_rig: Callable[..., SerialRig],
 ) -> None:

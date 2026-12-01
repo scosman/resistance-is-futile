@@ -359,12 +359,14 @@ class SerialAmp:
         z = self._state.zones[zone]
         if w.wake_off:
             w.wake_off = False
-            if z.on is True:
-                # The field of a held zone is a scratch one: the Controller still asked nothing.
-                f = w.on if w.on.want is False else _Field[bool]()
-                await self._set(zone, f, False, protocol.encode_zone_power(zone, False), ZonePower)
+            if z.on is True and w.on.want is None:
+                # Held: the Controller has asked nothing, so the field is a scratch one.
+                cmd = protocol.encode_zone_power(zone, False)
+                await self._set(zone, _Field[bool](), False, cmd, ZonePower)
                 self._standby_due = True
                 return True
+            if z.on is True:
+                w.on.done = w.level.done = None  # off again the usual way: resume level, then off
         if w.on.want is None:
             return False  # held: the Controller has asked nothing yet
         if w.on.want:
