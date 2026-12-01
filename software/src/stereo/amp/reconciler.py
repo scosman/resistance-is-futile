@@ -18,6 +18,12 @@ cases anchor while playing: Fix (the user's explicit request), always as a drop 
 at or below `lo`, else the floor); and a fully unknown range (state lost), which stepping from
 the top would leave near-silent for the session, with the normal anchor rule (a preset at or
 below max(lo, min(-40 dB, cap)), else the floor).
+
+Fix also resyncs power: IR is never read back, so a press the amp missed (a ZONE ON, say) leaves
+the believed state wrong with nothing that would ever send it again. Before anchoring, Fix
+re-sends the discrete power code for each zone's desired state and, for a zone desired on, its
+input; both are idempotent on the amp. A resent on waits out the settle window, since the amp
+may really be in standby.
 """
 
 import asyncio
@@ -40,7 +46,9 @@ FLOOR_MARGIN_PRESSES = 2
 
 @dataclass(frozen=True)
 class FixJob:
-    """HA "Fix stereo volume": re-anchor each zone that is on, then step back."""
+    """HA "Fix stereo volume": for each zone with a desired state, re-send its power code (and,
+    if desired on, its input) whatever the believed state, then re-anchor each zone that is on
+    and step back."""
 
     zones: tuple[ZoneId, ...]
 
@@ -80,9 +88,13 @@ class _JobRun:
 class _ZoneTask:
     run: _JobRun
     repair: bool
-    """Repair (anchor, restore, maybe off) rather than Fix (anchor only)."""
+    """Repair (anchor, restore, maybe off) rather than Fix (resync power and input, anchor)."""
     then_off: bool = False
     anchored: bool = False
+    power_synced: bool = False
+    """Fix: the power code for the desired state has been re-sent."""
+    input_synced: bool = False
+    """Fix: the desired input has been re-sent (a zone desired on)."""
 
 
 @dataclass(frozen=True)
@@ -295,6 +307,14 @@ class AmpReconciler:
         z = self._zones[zone]
         state = self._driver.state.zones[zone]
         if not task.repair:
+            match self._fix_resync(zone, task):
+                case "power":
+                    assert z.desired is not None
+                    on = z.desired.on
+                    return _Plan(self._power_unit(zone, on, resync=task), power_on=on)
+                case "input":
+                    assert z.desired is not None
+                    return _Plan(self._resync_input_unit(zone, task, z.desired.input))
             return _Plan(self._anchor_unit(zone, task, playing=z.playing))
         d = z.desired
         assert d is not None  # checked in request(), and desired never goes back to None
@@ -309,6 +329,19 @@ class AmpReconciler:
         if (unit := self._exact_step_unit(zone, d.level)) is not None:
             return _Plan(unit)
         return _Plan(self._input_unit(zone, d.input))
+
+    def _fix_resync(self, zone: ZoneId, task: _ZoneTask) -> Literal["power", "input"] | None:
+        """What Fix still has to re-send before it anchors. A zone without a desired state
+        has nothing to resync to."""
+        d = self._zones[zone].desired
+        if d is None:
+            return None
+        if not task.power_synced:
+            return "power"
+        on = self._driver.state.zones[zone].on is True
+        if d.on and on and not task.input_synced:
+            return "input"
+        return None
 
     def _restored(self, zone: ZoneId, task: _ZoneTask) -> bool:
         """The repair has anchored and the zone is back at its desired level and input."""
@@ -358,18 +391,29 @@ class AmpReconciler:
 
     # --- units -----------------------------------------------------------------------------
 
-    def _power_unit(self, zone: ZoneId, on: bool) -> _Unit:
+    def _power_unit(self, zone: ZoneId, on: bool, *, resync: _ZoneTask | None = None) -> _Unit:
+        """`resync`: the Fix task re-sending the power code."""
+
         async def unit() -> None:
             try:
-                await self._driver.zone_power(zone, on)
+                await self._driver.zone_power(zone, on, resync=resync is not None)
             finally:
                 if not on:
                     self._zones[zone].floor_anchor = None
+            if resync is not None:
+                resync.power_synced = True
 
         return unit
 
     def _input_unit(self, zone: ZoneId, name: str) -> _Unit:
         return lambda: self._driver.select_input(zone, name)
+
+    def _resync_input_unit(self, zone: ZoneId, task: _ZoneTask, name: str) -> _Unit:
+        async def unit() -> None:
+            await self._driver.select_input(zone, name)
+            task.input_synced = True
+
+        return unit
 
     def _step_unit(self, zone: ZoneId, presses: int) -> _Unit | None:
         if presses == 0:
@@ -472,7 +516,9 @@ class AmpReconciler:
         z = self._zones[zone]
         state = self._driver.state.zones[zone]
         if not task.repair:
-            # Fix: zones that are off are skipped (the nightly reset covers them).
+            if self._fix_resync(zone, task) is not None:
+                return False
+            # Once resynced, a zone that is off has nothing to anchor.
             return state.on is not True or (task.anchored and z.floor_anchor is None)
         d = z.desired
         assert d is not None

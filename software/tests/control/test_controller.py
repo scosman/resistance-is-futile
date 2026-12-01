@@ -12,7 +12,7 @@ from stereo.amp.model import LevelRange, ZoneDesired, ZoneState
 from stereo.config import validate_config
 from stereo.control.curve import valid_airplay_db
 from stereo.control.store import SavedState
-from stereo.events import HaCommand, TimerEvent
+from stereo.events import HaCommand, ReceiverEvent, TimerEvent
 from stereo.ir.fake import FakeZoneState
 
 from .conftest import MakeRig
@@ -25,6 +25,8 @@ DB_LOUDER, MAIN_LOUDER = -11.25, -60  # main -30 dB
 UP, DOWN = "MAIN_VOL_UP", "MAIN_VOL_DOWN"
 Z2UP, Z2DOWN = "ZONE2_VOL_UP", "ZONE2_VOL_DOWN"
 FIX = HaCommand("fix_volume")
+MAIN_RESYNC = [("MAIN_ON", 1), ("MAIN_INPUT_cd", 1)]
+"""What Fix re-sends first for main playing AirPlay (Option 1: input cd)."""
 RECORD_ON, RECORD_OFF = HaCommand("record_player", on=True), HaCommand("record_player", on=False)
 
 
@@ -505,9 +507,11 @@ async def test_fix_while_playing_presets_down_then_back(make_crig: MakeRig) -> N
     mark = rig.mark()
     await rig.command(FIX)
     await rig.settle()
-    assert rig.sent_since(mark, "MAIN") == [("MAIN_PRESET_M40", 1), (UP, 4), (UP, 1)]
+    assert rig.sent_since(mark, "MAIN") == [*MAIN_RESYNC, ("MAIN_PRESET_M40", 1), (UP, 4), (UP, 1)]
     # Zone 2 (-49 dB) is below every preset: only the floor anchor is a drop.
-    assert set(presses(rig.sent_since(mark, "ZONE2"))) == {Z2DOWN, Z2UP}
+    zone2 = rig.sent_since(mark, "ZONE2")
+    assert zone2[:2] == [("ZONE2_ON", 1), ("ZONE2_INPUT_cd", 1)]
+    assert set(presses(zone2[2:])) == {Z2DOWN, Z2UP}
     assert rig.truth(MAIN) == on(MAIN_MID) and rig.truth(ZONE2) == on(ZONE2_MID)
 
 
@@ -520,7 +524,7 @@ async def test_fix_below_every_preset_floor_anchors(make_crig: MakeRig) -> None:
     await rig.command(FIX)
     await rig.settle()
     main = presses(rig.sent_since(mark, "MAIN"))
-    assert main == [DOWN] * (level + 161 + 2) + [UP] * (level + 161)
+    assert main == presses(MAIN_RESYNC) + [DOWN] * (level + 161 + 2) + [UP] * (level + 161)
     assert rig.truth(MAIN).level == level
 
 
@@ -531,21 +535,41 @@ async def test_fix_with_the_floor_method(make_crig: MakeRig) -> None:
     await rig.command(FIX)
     await rig.settle()
     main = presses(rig.sent_since(mark, "MAIN"))
-    assert main == [DOWN] * (MAIN_MID + 161 + 2) + [UP] * (MAIN_MID + 161)
+    assert main == presses(MAIN_RESYNC) + [DOWN] * (MAIN_MID + 161 + 2) + [UP] * (MAIN_MID + 161)
 
 
-async def test_fix_skips_zones_that_are_off(make_crig: MakeRig) -> None:
+async def test_fix_resends_off_and_does_not_anchor_zones_that_are_off(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
     await rig.command(FIX)
     await rig.settle()
-    assert rig.sent() == []
+    assert rig.sent() == [("MAIN_OFF", 1), ("ZONE2_OFF", 1)]
     await rig.command(RECORD_ON)
     await rig.settle()
     mark = rig.mark()
     await rig.command(FIX)
     await rig.settle()
-    assert rig.sent_since(mark, "ZONE2") == []
-    assert rig.sent_since(mark, "MAIN")[0] == ("MAIN_PRESET_M40", 1)
+    assert rig.sent_since(mark, "ZONE2") == [("ZONE2_OFF", 1)]
+    main = rig.sent_since(mark, "MAIN")
+    assert main[:3] == [("MAIN_ON", 1), ("MAIN_INPUT_phono", 1), ("MAIN_PRESET_M40", 1)]
+
+
+async def test_fix_repairs_a_missed_zone_on(make_crig: MakeRig) -> None:
+    rig = await started(make_crig)
+    # Every IR press of the AirPlay start is lost: the amp stays in standby while the software
+    # believes both zones are on and playing. Driven without the rig's checks, which would
+    # (rightly) flag the believed state as wrong.
+    amp = rig.amp_rig.amp
+    real_press = amp.press
+    amp.press = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    rig.controller.post(ReceiverEvent("stereo", "active_start"))
+    await rig.clock.advance(60)
+    amp.press = real_press  # type: ignore[method-assign]
+    assert rig.believed(MAIN).on and rig.believed(ZONE2).on
+    assert not rig.truth(MAIN).on and not rig.truth(ZONE2).on
+    rig.controller.post(FIX)
+    await rig.settle()  # checks the real amp against the believed state again
+    assert rig.truth(MAIN) == on(MAIN_MID) and rig.truth(ZONE2) == on(ZONE2_MID)
+    assert rig.believed(MAIN).level == LevelRange.at(MAIN_MID)
 
 
 # --- nightly -------------------------------------------------------------------------------
