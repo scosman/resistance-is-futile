@@ -100,9 +100,11 @@ class IrAmpDriver:
         if delay > 0:
             await self._clock.sleep(delay)
 
-    async def zone_power(self, zone: ZoneId, on: bool) -> None:
+    async def zone_power(self, zone: ZoneId, on: bool, *, resync: bool = False) -> None:
         cmds = ZONE_CMDS[zone]
-        waking = on and self._state.standby
+        # A resync (Fix) may be repairing a missed on: the amp may really be in standby even
+        # with a zone believed on, so it waits out the settle window to be safe.
+        waking = on and (self._state.standby or resync)
         try:
             await self._send_cmd(zone, cmds.on if on else cmds.off)
         except _OUTCOME_UNKNOWN:

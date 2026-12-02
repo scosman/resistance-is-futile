@@ -52,7 +52,10 @@ class AmpDriver(Protocol):
 
     def caps(self, zone: ZoneId) -> ZoneCaps: ...
 
-    async def zone_power(self, zone: ZoneId, on: bool) -> None: ...
+    async def zone_power(self, zone: ZoneId, on: bool, *, resync: bool = False) -> None:
+        """`resync`: re-sent because the believed power state may be wrong (Fix), so an on
+        may wake the amp even if a zone is believed on."""
+        ...
 
     async def power_off(self) -> None:
         """Everything off: the final step of the nightly reset."""

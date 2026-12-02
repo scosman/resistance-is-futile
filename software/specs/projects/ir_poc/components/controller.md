@@ -132,7 +132,7 @@ With target `t` and believed range `[lo, hi]`:
 Jobs are small state machines run one unit at a time by the loop, so normal work (power-on, volume) can interleave and preempt them.
 
 - **RepairJob(zone, then_off=True)**, at standby (`then_off=False`: the job reports done once restored, before the off; a zone desired off is still powered off by the normal path): power the zone on if it isn't, anchor (any method; the zone is silent), step to the zone's **desired level**, select the **desired input**, then, if `then_off` and the zone isn't desired on, zone off. Contract: while the repair runs, the zone's desired state holds what it restores (`on = False`, `input = airplay_input`, `level = last_level`, `playing = False`); the repair itself owns the power-on and the final off, and normal power-off waits until it is resolved. Preempted if `set_desired(..., playing=True)` arrives for the zone (AirPlay resumed, record player on): the job is dropped, and whatever was confirmed so far stays in the range. A repair requested for a zone that is playing is dropped at once. A repair requires a desired state (`request` raises otherwise).
-- **FixJob(zones)** (HA button): for each zone that is on, anchor immediately, even while playing (the user pressed the button; Fix is the only anchor allowed while playing: a preset only as a drop, otherwise the floor anchor, which is always a drop), then the normal volume loop steps back to the desired level. Zones that are off are skipped (the nightly reset covers them).
+- **FixJob(zones)** (HA button): first a power resync for each zone with a desired state: re-send the discrete power code for the desired state (ZONE ON / ZONE OFF) and, for a zone desired on, its input, whatever the believed state says (IR is never read back, so a missed ON otherwise leaves the zone believed on but really off, and nothing would ever send it again). Both codes are idempotent on the amp. A resent ON waits out the settle window, since the amp may really be in standby. Then, for each zone that is on, anchor immediately, even while playing (the user pressed the button; Fix is the only anchor allowed while playing: a preset only as a drop, otherwise the floor anchor, which is always a drop), then the normal volume loop steps back to the desired level. Zones that are off are not anchored.
 - **NightlyJob(zones)**: zones on (`zone_power`), `wait_ready`, then a RepairJob per zone, then POWER_OFF as a final "everything off". Preempted like RepairJob.
 
 ## Controller (control/controller.py)
@@ -192,7 +192,7 @@ Timers use the injected `Clock` (`monotonic()`, `now()`, `call_at()`), so tests 
 
 ### HA commands
 
-- `fix_volume` → `FixJob(zones that are on)`.
+- `fix_volume` → `FixJob(zones that have a desired state)`, on or off.
 - `record_player(on)` → ownership rules above.
 - `record_volume(pct)` → `last_level[main] = curve.from_pct(pct)`; if main is on (any owner), desired level updates immediately. The slider works whether or not AirPlay is playing. AirPlay's own saved volume is untouched (one-way protocol), so the next AirPlay volume event moves the amp back to the curve of that value.
 - `zone2_volume(pct)` (P2): reserved, not implemented in this project.
@@ -249,7 +249,8 @@ Each runs in virtual time with the full stack down to `FakeDenonAmp`, and assert
 - Option 1: both zones on together; Zone 2 follows main with the offset; standby repairs both.
 - Record player: on from standby; Record Volume moves main; off → input back, repair, off; auto-off after 4 h (virtual); AirPlay start preempts → input switches, switch state publishes off.
 - Volume change while playing with a partly known range (e.g. after a failed chunk) → steps from `hi`, no anchor; the same while silent → anchor then back; a fully unknown range while playing → the -40 dB preset (floor anchor for a floor-method zone) then the target.
-- Fix while playing: preset as a drop then back; below every preset → floor anchor then back; floor method → floor anchor then back.
+- Fix while playing: power and input resent, then preset as a drop then back; below every preset → floor anchor then back; floor method → floor anchor then back.
+- Fix after a missed ZONE ON (amp in standby, believed on): ON resent, settle waited, input resent, anchored, back at the desired level. Fix on zones desired off resends ZONE OFF only.
 - Transmit failure mid-chunk → range widens → while playing, steps from `hi` (never above the target); the next silent adjustment or the standby repair anchors; never above cap.
 - Nightly: runs when idle; skipped when anything is on, and runs the next night.
 - Restart: saved state reloads, no IR at startup, standby timers for zones believed on.

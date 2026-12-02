@@ -2,15 +2,18 @@ from collections.abc import Callable
 
 import pytest
 
-from stereo.amp.model import LevelRange, ZoneState
+from stereo.amp.model import AmpState, LevelRange, ZoneState
 from stereo.amp.reconciler import FixJob, NightlyJob, RepairJob
-from stereo.ir.fake import FakeZoneState
+from stereo.ir.fake import FakeDenonAmp, FakeZoneState
 
-from .rig import MAIN, ZONE2, Rig, believing, truth
+from .rig import MAIN, ZONE2, Rig, believed_from, believing, truth
 
 type MakeRig = Callable[..., Rig]
 
 UP, DOWN = "MAIN_VOL_UP", "MAIN_VOL_DOWN"
+RESYNC_CD = [("MAIN_ON", 1), ("MAIN_INPUT_cd", 1)]
+"""What a Fix re-sends first for main desired on at cd."""
+RESYNC_CD_PRESSES = [name for name, _ in RESYNC_CD]
 FLOOR = {"anchor": "floor"}
 
 
@@ -156,7 +159,7 @@ async def test_a_bug_stops_the_loop_loudly(
 ) -> None:
     rig = await started(make_rig)
 
-    async def broken(*args: object) -> None:
+    async def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("boom")
 
     rig.driver.zone_power = broken  # type: ignore[method-assign]
@@ -453,9 +456,66 @@ async def test_fix_realigns_zones_that_are_on(make_rig: MakeRig) -> None:
     job = FixJob((MAIN, ZONE2))
     rig.rec.request(job)
     await rig.settle()
-    assert rig.sent() == [("MAIN_PRESET_M20", 1), (UP, 4), (UP, 4), (UP, 2)]
+    # Zone 2 has no desired state: nothing to resync it to, and it is off.
+    assert rig.sent() == [*RESYNC_CD, ("MAIN_PRESET_M20", 1), (UP, 4), (UP, 4), (UP, 2)]
     assert rig.amp.zones[MAIN].level == -30
     assert rig.jobs == [(job, "done")]
+
+
+async def test_fix_repairs_a_missed_zone_on(make_rig: MakeRig) -> None:
+    # MAIN_ON (and everything after it) never reached the amp: it is still in standby at its
+    # old input, but the software believes main is on at the desired level.
+    rig = await started(
+        make_rig,
+        zones={MAIN: truth(on=False, input="dvd", level=-60), ZONE2: truth(level=-90)},
+        believed=_believed_main(ZoneState(on=True, input="cd", level=LevelRange.at(-60))),
+    )
+    rig.want(MAIN, level=-60)
+    await rig.clock.settle()
+    assert rig.sent() == []  # believed already there: the normal path never resends
+    job = FixJob((MAIN,))
+    rig.rec.request(job)
+    await rig.settle()
+    assert rig.sent() == [*RESYNC_CD, ("MAIN_PRESET_M40", 1)] + [(UP, 4)] * 5
+    # The resent ON woke the amp: the input waited out the settle window.
+    on_t, input_t = (r.t for r in rig.transport.sends[:2])
+    assert input_t - on_t >= rig.cfg.amp.settle_s
+    assert rig.amp.zones[MAIN] == truth(on=True, input="cd", level=-60)
+    assert rig.jobs == [(job, "done")]
+
+
+async def test_fix_repairs_a_missed_zone_off(make_rig: MakeRig) -> None:
+    rig = await started(
+        make_rig,
+        zones={MAIN: on(-60), ZONE2: truth(level=-90)},
+        believed=_believed_main(ZoneState(on=False, input="cd", level=LevelRange.at(-60))),
+    )
+    rig.want(MAIN, on=False, level=-60, playing=False)
+    await rig.clock.settle()
+    job = FixJob((MAIN,))
+    rig.rec.request(job)
+    await rig.settle()
+    assert rig.sent() == [("MAIN_OFF", 1)]
+    assert not rig.amp.zones[MAIN].on
+    assert rig.jobs == [(job, "done")]
+
+
+async def test_fix_retries_an_unknown_power_resend(make_rig: MakeRig) -> None:
+    rig = await started(make_rig, zones={MAIN: on(-60), ZONE2: truth()})
+    rig.want(MAIN, level=-60)
+    rig.transport.fail_next("unknown", after_presses=0)
+    job = FixJob((MAIN,))
+    rig.rec.request(job)
+    await rig.settle()
+    assert rig.sent()[:3] == [("MAIN_ON", 1), *RESYNC_CD]
+    assert rig.jobs == [(job, "done")]
+
+
+def _believed_main(main: ZoneState) -> Callable[[FakeDenonAmp], AmpState]:
+    def build(amp: FakeDenonAmp) -> AmpState:
+        return believed_from(amp).with_zone(MAIN, on=main.on, input=main.input, level=main.level)
+
+    return build
 
 
 async def test_fix_with_floor_anchor_while_playing(make_rig: MakeRig) -> None:
@@ -463,7 +523,7 @@ async def test_fix_with_floor_anchor_while_playing(make_rig: MakeRig) -> None:
     rig.want(MAIN, level=-150)
     rig.rec.request(FixJob((MAIN,)))
     await rig.settle()
-    assert rig.presses() == [DOWN] * 13 + [UP] * 11
+    assert rig.presses() == RESYNC_CD_PRESSES + [DOWN] * 13 + [UP] * 11
 
 
 async def test_fix_while_playing_below_every_preset_floor_anchors(make_rig: MakeRig) -> None:
@@ -473,7 +533,7 @@ async def test_fix_while_playing_below_every_preset_floor_anchors(make_rig: Make
     rig.rec.request(job)
     await rig.settle()
     # A jump up to the -40 dB preset mid-song is not allowed; the floor anchor is a drop.
-    assert rig.presses() == [DOWN] * 43 + [UP] * 41
+    assert rig.presses() == RESYNC_CD_PRESSES + [DOWN] * 43 + [UP] * 41
     assert rig.amp.zones[MAIN].level == -120
     assert rig.jobs == [(job, "done")]
 
