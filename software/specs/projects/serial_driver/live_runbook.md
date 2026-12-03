@@ -1,52 +1,54 @@
 # Live runbook: serial driver
 
-The live stage of [`implementation_plan.md`](implementation_plan.md). The user runs Claude locally, SSH'd into the Proxmox host `cellar` (L0) and container 120 at 192.168.1.37 (L1 onward); Claude runs the commands, the user watches the amp and says what the display shows. Results go into `../../../TEST_RESULTS.md` under a "Serial" heading as each step finishes.
+The live stage of [`implementation_plan.md`](implementation_plan.md). The user runs Claude locally, on their Mac or SSH'd into the Proxmox host `cellar` (L0) and container 120 at 192.168.1.37 (L1 onward); Claude runs the commands, the user watches the amp and says what the display shows. Results go into `../../../TEST_RESULTS.md` under a "Serial" heading as each step finishes.
 
 Safety for every step: levels sent stay at or below -30 dB unless the user asks; never above the zone's cap. Only CX901 ground and pins 3/4 are wired; the FTDI's VCC (red) is never connected. Pin numbers are counted as in `../../../../PLAN.md` (from the top of the p.94 foil drawing), not JST numbers.
 
-## L0: hardware go/no-go (case open, on the host, no project code)
+## L0: hardware go/no-go (case open, no project code)
+
+Runs on `cellar` or on a Mac on the bench (the amp brought up for the wiring): only bash, `stty`, `od` and `perl`, through [`../../../proxmox/serial/l0.sh`](../../../proxmox/serial/l0.sh) (on `cellar`, from where `proxmox/` was copied). Each `l0.sh` call opens and configures the port itself: Claude's commands each run in a fresh shell, so a port held open by one command (`exec 3<>…`) is gone in the next, and macOS may reset the port settings on close. It picks the one FTDI adapter (`/dev/serial/by-id/usb-FTDI_*` or `/dev/ttyUSB0` on Linux, `/dev/cu.usbserial-*` on macOS; `DEV=…` overrides), sets 9600 8N1 raw with echo off (echo would send every amp line straight back to it as a command), and refuses levels above -30 dB unless `FORCE=1`. On a Mac no driver install is needed (macOS ships one for FTDI); a USB-C port needs an A-to-C adapter. The commands below run from `proxmox/serial/` (in the repo: `stereo_v2/software/proxmox/serial/`).
 
 Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected from the research: pin 3 (amp TX) ≈ 5 V with the amp on, ≈ 0 V in standby (TXD1 held low in standby).
 
-1. FTDI into `cellar`. Find it and hold it open with the right settings:
+1. Plug in the FTDI. Find it and record its USB serial number (L1's udev rule uses it):
    ```bash
-   lsusb -d 0403:6001; dmesg | tail -5; ls -l /dev/serial/by-id/
-   ```
-   ```bash
-   dev=/dev/ttyUSB0; stty -F $dev 9600 cs8 -cstopb -parenb raw -echo -ixon -ixoff -crtscts -hupcl && exec 3<>$dev
+   ./l0.sh find
    ```
 2. **Listen** (adapter GND → pin 5, adapter RX (yellow) → pin 3; amp **on**): run, then the user turns the volume knob a few clicks and changes the input once:
    ```bash
-   timeout 20 cat <&3 | od -An -c
+   ./l0.sh listen 20
    ```
    Expect `M V 4 5 5 \r`-style lines. Nothing: move RX to pin 4 and repeat. Nothing on either: stop here (stay on IR; candidates: the hidden 2Way Remote default or a model strap, see the research summary).
-3. **Talk, queries only** (adapter TX (orange) → 1 kΩ → the other pin, the amp's RX):
+3. **Talk, queries only** (adapter TX (orange) → 1 kΩ → the other pin, the amp's RX): sends `PW?` `ZM?` `MV?` `SI?` `Z2?` `MU?` and prints each reply:
    ```bash
-   for q in 'PW?' 'ZM?' 'MV?' 'SI?' 'Z2?' 'MU?'; do printf '%s\r' "$q" >&3; timeout 1 cat <&3 | od -An -c; done
+   ./l0.sh query
    ```
    Record each reply verbatim (this is the real `Z2?` shape). No reply to anything: swap TX/RX once, retry; still nothing: stop.
-4. **Set and echo** (replies seen): take the two digits of main's `MV` reply from step 3 as `NN` (`MV455` → 45, `MV40` → 40), set 1 dB lower, then back (`NN`); Zone 2 the same with `Z2` if it is on:
+4. **Set and echo** (replies seen): take the two digits of main's `MV` reply from step 3 as `NN` (`MV455` → 45, `MV40` → 40), set 1 dB lower, then back; Zone 2 the same with `Z2NN` if it is on. With `MV45`:
    ```bash
-   NN=45; printf 'MV%02d\r' $((NN-1)) >&3; timeout 1 cat <&3 | od -An -c
+   ./l0.sh send MV44
+   ```
+   ```bash
+   ./l0.sh send MV45
    ```
    Record whether the set is echoed and how fast (the user confirms the display moved).
 5. **Standby and wake** (the go/no-go for "no IR fallback"):
    ```bash
-   printf 'PWSTANDBY\r' >&3; timeout 3 cat <&3 | od -An -c
+   ./l0.sh send PWSTANDBY 3
    ```
    ```bash
-   printf 'PW?\r' >&3; timeout 2 cat <&3 | od -An -c
+   ./l0.sh send 'PW?' 2
    ```
    ```bash
-   printf 'PWON\r' >&3; timeout 8 cat <&3 | od -An -c
+   ./l0.sh send PWON 8
    ```
    Record: bytes at the standby transition (break/NULs?), whether `PW?` is answered in standby, whether `PWON` wakes the amp, and the wake burst. If `PWON` does not wake it: do the 2308CI ritual (amp on with the remote, `PWSTANDBY` from serial, check standby LED) and retry `PWON`. Still no wake: stop and decide (IR wake fallback becomes a follow-up project).
-6. **Settle:** right after a wake, send `MV?` every 0.5 s until answered:
+6. **Settle:** standby, 5 s, `PWON`, then `MV?` about every 0.5 s for 8 s, each labelled with its time since `PWON`:
    ```bash
-   printf 'PWSTANDBY\r' >&3; sleep 5; printf 'PWON\r' >&3; for i in $(seq 1 16); do sleep 0.5; printf 'MV?\r' >&3; timeout 0.3 cat <&3 | od -An -c; done
+   ./l0.sh settle
    ```
    The first answer's time sets `amp.serial.settle_s` (default 4.0).
-7. `exec 3>&-`. Pass = replies, echo behaviour recorded, wake works. Close the case with the cable routed (user's choice, outside this spec).
+7. Pass = replies, echo behaviour recorded, wake works. Close the case with the cable routed (user's choice, outside this spec).
 
 ## L1: bring-up in the container
 

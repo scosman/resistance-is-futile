@@ -6,6 +6,8 @@ opens it in the container as `/dev/stereo-serial/denon-serial` (`amp.serial.devi
 
 `../create-container.sh --serial` runs steps 1 and 2 for a new container.
 
+Before any of this, `l0.sh` is the bench check (runbook L0) on the host or a Mac: `./l0.sh find`, `listen`, `query`, `send CMD`, `settle`; each call opens and configures the port itself.
+
 ## 1. Host (once)
 
 ```sh

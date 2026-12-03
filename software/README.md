@@ -110,14 +110,12 @@ L2 (IR timing and settle tests, AirPlay checks) and L3 (final config, cutover) a
 
 The serial driver talks to the Denon's UART (CX901 header, 9600 8N1, 5 V TTL) through an FTDI FT232R USB-TTL adapter (`lsusb -d 0403:6001`) plugged into the host. Only ground and the amp's TX/RX pins are wired (the adapter's TX through 1 kΩ); the adapter's VCC stays unconnected. Wiring and pin numbers: [`../PLAN.md`](../PLAN.md). The full live checklist (L0 to L3) is [`live_runbook.md`](specs/projects/serial_driver/live_runbook.md).
 
-**L0, on the host, before any project code** (case open; find the pins, then listen, then queries only):
+**L0, before any project code** (case open; on the host or a Mac on the bench; find the pins, then listen, then queries only). [`proxmox/serial/l0.sh`](proxmox/serial/l0.sh) opens and configures the port on every call (bash, `stty`, `od`, `perl`; Linux or macOS):
 
 ```sh
-lsusb -d 0403:6001; dmesg | tail -5; ls -l /dev/serial/by-id/
-dev=/dev/ttyUSB0; stty -F $dev 9600 cs8 -cstopb -parenb raw -echo -ixon -ixoff -crtscts -hupcl && exec 3<>$dev
-timeout 20 cat <&3 | od -An -c          # turn the knob: expect lines like "M V 4 5 5 \r"
-for q in 'PW?' 'ZM?' 'MV?' 'SI?' 'Z2?' 'MU?'; do printf '%s\r' "$q" >&3; timeout 1 cat <&3 | od -An -c; done
-exec 3>&-
+./proxmox/serial/l0.sh find         # device and the adapter's USB serial number
+./proxmox/serial/l0.sh listen 20    # turn the knob: expect lines like "M V 4 5 5 \r"
+./proxmox/serial/l0.sh query        # PW? ZM? MV? SI? Z2? MU? and each reply
 ```
 
 No lines on either pin, or no replies after swapping TX/RX once: stop and stay on IR. The runbook has the set, standby/wake and settle steps.
