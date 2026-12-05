@@ -126,6 +126,6 @@ Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ct
 
 2Way Remote (Option Setup, visible in 2308CI mode): "Not Used", left as is.
 
-R118 bridge soldered (2026-12-05): 0 Ω across R118, R116 not bridged (VREF ≈ 259 Ω to ground in-circuit); after a mains cold start, `l0.sh` control works.
+R118 bridge soldered (2026-12-05): 0 Ω across R118, R116 not bridged (VREF ≈ 259 Ω to ground in-circuit); after a mains cold start, `l0.sh` control works; `wake-set MV42` accepted 6.10 s after PWON (echo at 6.14 s), unchanged.
 
 Open: check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the 2308CI strap reset them.

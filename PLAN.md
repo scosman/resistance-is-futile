@@ -59,7 +59,7 @@ A working serial link is useless if the software side doesn't come together, so 
   - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
 - [x] Listening and talking test (2026-12-05, `software/proxmox/serial/l0.sh`): works only after the strap fix below. Results: `software/TEST_RESULTS.md` (Serial).
 - [x] **Solder a bridge across R118** (underside of the main CPU board, next to IC105; never R116): the SET_OPTION strap at the 2308CI value, which turns the serial port on. Read once at mains power-up, so without it the amp is an 888 again after the next unplug. `docs/FINDINGS.md` items 12–15, images `docs/images/r116_r118_set_strap_*.png`.
-  - Done 2026-12-05: R118 0 Ω, R116 not bridged, `l0.sh` control works after a cold start.
+  - Done 2026-12-05: R118 0 Ω, R116 not bridged, `l0.sh` control works after a cold start; sets accepted 6.1 s after PWON, as before.
 - [ ] Check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the strap reset them.
 - [ ] Permanent wiring: black → pin 5, yellow → pin 3, orange → 1 kΩ → pin 4 (pigtail red), joints soldered and heat-shrunk; the FTDI's red (USB 5 V), brown and green insulated one by one; cable away from the heatsink and mains, tied down, strain relief at the exit; final `./l0.sh query` after closing. Then the USB into `cellar` and L1 (`live_runbook.md`; `install-host.sh --serial-number ABBLF71X`).
 - [ ] TODO: permanent cable routing and reassembly.
