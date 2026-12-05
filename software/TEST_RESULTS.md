@@ -131,3 +131,21 @@ R118 bridge soldered (2026-12-05): 0 Ω across R118, R116 not bridged (VREF ≈ 
 Permanent wiring done and case closed (2026-12-05): joints soldered and heat-shrunk, 1 kΩ in series on pin 4, unused FTDI wires insulated; `./l0.sh query` works with the case closed.
 
 Open: check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the 2308CI strap reset them.
+
+## Serial (L1 in container 120, 2026-12-05)
+
+Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120` on `cellar`, container rebooted. Container checkout on `claude/inspiring-shannon-ls18nj` (`3ae990f`), `install.sh` re-run: `stereo` is in `dialout`, the service stays on IR. The MCE IR transceiver is unplugged, so `stereo doctor` fails only "LIRC open" (`/dev/lirc-mce` is the empty placeholder of a missing bind source): expected.
+
+| Check | Result |
+| --- | --- |
+| Node | `/dev/stereo-serial/denon-serial`, `crw-rw---- root dialout 188,0` |
+| `l0.sh send PWON` (root, `DEV=` the node) | wakes the amp; usual burst |
+| `stereo serial query` (as `stereo`) | amp on, main on, input AUX (left there by hand), -40 dB; Zone 2 off, -45 dB; every line parses (`MVMAX 98` not parsed, as designed); 0.7 s for the full read |
+| `stereo serial test-power` | from standby: `PW?` answered `PWSTANDBY` in 17 ms; `PWON` answered in 22 ms; "settle" 0.06 s (query time, see the backlog item); its `MV40` probe was the current level, so no echo ("not confirmed"), as known from L0; back to standby |
+| `stereo serial test-volume --zone both` | main -50/-40/-60/-45 dB confirmed in 35–41 ms; Zone 2 the same in 27–36 ms; display not watched (user away) |
+| `stereo serial listen` | knob: `MV355`…`MV37`…`MV35` parse (half-dB steps); Zone 2 level `Z236`/`Z237`/`Z235`; Zone 2 power from the remote: `Z2OFF`, then `Z2ON` + `Z2MUOFF` + `PSFRONT A` (two cycles); input change: `SICD` + the usual burst; new lines `XMCH NAME`, `XMARTIST`, `XMTITLE`, `XMXMID`, `XMSIGNAL NOSIGNAL` (XM tuner, space-padded) after `Z2SOURCE`: not parsed, as wanted |
+| FTDI unplug/replug on `cellar` during `listen` | `link down`, `link up` 4.0 s later (the user waited ~5 s before the replug), knob lines at once after; no container restart |
+
+- **`PW?` is answered in standby** after a serial `PWSTANDBY` (twice here). Before the first `PWON` of this session (amp in standby since the bench), a raw `PW?`/`MV?` from root got no reply; that test was a quick shell read and may itself be the reason. L2's mains check will show whether an idle amp answers `PW?` after a real standby.
+
+**L1 passed.**
