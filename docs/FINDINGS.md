@@ -38,6 +38,9 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
 8. The board lies flat behind the heatsink on the right-hand side (seen from the front). CX901 is visible in the manual's Picture A (p.14) from the side, behind the PWB holder; the side panel comes off.
 9. Logic is 5V: processor VCC is marked +5V, the 2308CI's HIN202 runs at 5V, and the board has 5V regulators (PQ050DNA1ZPH) but no 3.3V one.
 10. "KR-PH": JST's KR (IDC) and PH (crimp) 2.0 mm plugs share the same B*B-PH-K headers. Denon part 205 0375 000 is "10P CON.BASE(KR-PH)" across many models. The CX901 footprint (21.9 × 4.5 mm) matches B10B-PH-K, vertical. Mating plug: PHR-10 + SPH-002T-P0.5S.
+11. **Schematic (p.198, Main CPU 1/3), found 2026-12-05.** CX901 is the processor's flash-programming header, numbered as we count it: 1 RST, 2 VCC, 3 TXD, 4 RXD, 5 GND, 6 CNVSS, 7 EPM (IC105 pin 41, shared with the front-display clock FL_CLK; R175 to VCC marked OPEN), 8 CE, 9 232CPOWER, 10 UPDATEON (stub). TX: IC105 pin 31 → R163 100 Ω → CX901 pin 3 (R165 100 Ω → IC104). RX: IC105 pin 32 → R162 100 Ω → CX901 pin 4 (R164 → IC104); R169 47K pulls RX down; R171 (a pull on TX) is OPEN, so pin 3 floats when the processor doesn't drive it. Pin 7 is therefore not the 5 V the drawings suggested (item 7); never connect it either way.
+12. **Model strap: IC105 pin 97 SET_OPTION** (p.198; pin table p.59) reads a divider, R116 from VREF to the pin and R118 from the pin to AVSS. The schematic's table: 23E3 (2308CI, North America) R116 open / R118 0 Ω (0 V); 23E2 0 Ω / open (5 V); 23JAPAN 10K/20K; **888 20K / 3.6K (≈ 0.76 V)** (the 988 uses the same). All models use the same programmed processor (00D GEN 8610), so this strap is how the firmware tells an 888 from a 2308CI. The manual does not say what each level enables.
+13. **Bench L0 (2026-12-05, case open, Mac + FTDI `ABBLF71X`):** adapter 5.15 V TTL, loopback fine (also through the test jumpers and 1 kΩ). Pin 5 beeps to chassis; pins 3 and 4 don't. Pin 3 and pin 4 both read 0 V in standby **and with the amp on** (a working UART TX idles at ≈ 5 V). Listening on pin 3 and on pin 4: nothing, with the knob turned and the input changed. Sending `MV..` and `PWSTANDBY` through 1 kΩ on pin 4: no reaction. Pin 3 ↔ JV21 and pin 4 ↔ JV20 both ≈ 100 Ω, so R162/R163 are fitted and the path is intact. Conclusion: the processor isn't running UART1 on this unit; the likely cause is the 888 strap (item 12). Next: try the 2308CI strap value temporarily (R118 bridged).
 
 ## Corrections along the way
 
@@ -48,7 +51,7 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
 
 ## Remaining risk
 
-The firmware could use a model-select input to disable serial on the 888. The AVR-888 protocol doc argues against this; the listening test settles it.
+Realised (item 13): the 888 does not run its serial port as shipped. Whether the 2308CI strap value (item 12) turns it on, and what else it changes, is the open question.
 
 ## Images
 
