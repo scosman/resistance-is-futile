@@ -166,3 +166,7 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 | Siri "set volume to 50" | Siri misbehaved; it may have worked after a long delay (set 10%), likely not this service (user); not looked into (AirPlay volume events aren't in the INFO log) |
 | HA Fix while playing | read main -30.5 / Zone 2 -42.0 (1 dB off), set both back to the curve; done in 0.5 s. Record Volume in HA jumped: backlog (record player options) |
 | Amp mains off/on (smart plug) | **skipped by the user**: a mains flip is hard on the stereo; Fix is the recovery |
+| Pause → standby | standby at exactly 5 min (user, in HA); log: `standby` both zones at 23:15:32; status: both off, resume levels kept (-31.5 / -43.0 dB, CD) |
+| Resume from standby | audio back after the usual 6–7 s (user); state read 7.0 s after the session took the zones (main on; Zone 2 off from the standby), then Zone 2 on: both at the resume levels |
+| Remote: Zone 2 off while playing, input change | not done yet (needs the user at the amp) |
+| Nightly | check the log on 2026-12-06 |
