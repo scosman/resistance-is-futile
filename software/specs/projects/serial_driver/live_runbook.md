@@ -7,7 +7,7 @@ The live stage of [`implementation_plan.md`](implementation_plan.md). The user r
 For the next session (Claude running locally; SSH to container 120 only, never to the host `cellar`: the user runs host commands).
 
 - **L0, L1 done; L2 mostly done; the service runs on serial** (`amp.driver = "serial"`, the shipped default since L3; container checkout on `claude/inspiring-shannon-ls18nj`). The IR transceiver is unplugged. Results: `../../../TEST_RESULTS.md` (Serial L0, L1, L2).
-- **Left in L2:** the remote check (Zone 2 off while playing stays off; an input change at the amp stays), with the user at the amp; the nightly job (read the log on 2026-12-06). The mains check is skipped (the user: a mains flip is hard on the stereo; Fix is the recovery).
+- **Left in L2:** the nightly job (read the log on 2026-12-06). Dropped by the user: the mains check (a mains flip is hard on the stereo) and the remote check (not a real-use case); Fix is the recovery.
 - **L3:** shipped default flipped to serial (`config/common.toml`, approved by the user), `live.toml` override removed; then main merged and a PR opened.
 - **Open defects and findings:** [`backlog.md`](backlog.md), the three "From L2" items (a lost first `PW?` after a replug leaves the service on "standby"; the amp answers `PW?` in standby; log the service's own power commands at INFO), plus the settle-model item from L0.
 
