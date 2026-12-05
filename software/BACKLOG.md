@@ -13,6 +13,7 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
 - [ ] **Tune the record player options** (placeholder, not specced; a later phase): e.g. turning the record player off switches the input back to CD. The amp has one main volume, so Record Volume should stay in sync with it even while the record player is off (L2: an HA Fix made Record Volume jump).
 - [ ] P3: HA status dashboard (functional spec).
+- [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob).
 - [ ] **Remove the old stereo automations from HomeKit:** all of them (the old Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, see `../../HomekitAutomations.md`); the new service does it all.
 
 ## Speed

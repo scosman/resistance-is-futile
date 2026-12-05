@@ -163,6 +163,6 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 | FTDI unplug ~8 s while playing | link down, "Amp connected" off, link up and on again, no restart. **Defect:** the first `PW?` after link up got no reply, the service took the amp (on) as standby and stopped polling; restart fixed it. Backlog (serial_driver) |
 | `PW?` in standby (remote button) | answered `PWSTANDBY` in 17 ms, 3 of 3: the amp is not silent in standby |
 | iPhone volume, big jump (≈30% → 80%) | "almost instant" (user), far faster than IR; exact: AirPlay -12.00 dB → main -31.5 dB, Zone 2 -43.0 dB (main − 11.5) |
-| Siri "set volume to 50" | Siri misbehaved, likely not this service (user); not looked into (AirPlay volume events aren't in the INFO log) |
+| Siri "set volume to 50" | Siri misbehaved; it may have worked after a long delay (set 10%), likely not this service (user); not looked into (AirPlay volume events aren't in the INFO log) |
 | HA Fix while playing | read main -30.5 / Zone 2 -42.0 (1 dB off), set both back to the curve; done in 0.5 s. Record Volume in HA jumped: backlog (record player options) |
 | Amp mains off/on (smart plug) | **skipped by the user**: a mains flip is hard on the stereo; Fix is the recovery |
