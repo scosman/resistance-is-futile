@@ -14,10 +14,16 @@ def software_root() -> Path:
 
 @pytest.fixture
 def option1_data() -> dict[str, Any]:
-    """Raw merged data of the shipped Option 1 config (test IR timing), safe to mutate."""
-    return shipped_config_data("option1.toml")
+    """Raw merged data of the shipped Option 1 config (test IR timing), safe to mutate. On the
+    IR driver (the shipped default is serial): the IR tests' base."""
+    return _on_ir(shipped_config_data("option1.toml"))
 
 
 @pytest.fixture
 def option2_data() -> dict[str, Any]:
-    return shipped_config_data("option2.toml")
+    return _on_ir(shipped_config_data("option2.toml"))
+
+
+def _on_ir(data: dict[str, Any]) -> dict[str, Any]:
+    data["amp"]["driver"] = "ir"
+    return data

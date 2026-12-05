@@ -3,7 +3,7 @@
 # refined by `stereo ir test-volume` / `stereo ir test-settle` in the live stage.
 
 [amp]
-driver = "ir"
+driver = "serial"              # "serial" (FTDI on CX901, live since 2026-12-05) | "ir" (the rollback)
 settle_s = 7.0                 # wait after standby -> on; measured ~6 s (bench and live), 1 s margin
 power_on_level = "last"        # documents the amp setting this design assumes
 

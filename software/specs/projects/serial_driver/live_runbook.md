@@ -6,9 +6,9 @@ The live stage of [`implementation_plan.md`](implementation_plan.md). The user r
 
 For the next session (Claude running locally; SSH to container 120 only, never to the host `cellar`: the user runs host commands).
 
-- **L0, L1 done; L2 mostly done; the service runs on serial** (`config/live.toml` `amp.driver = "serial"`, container checkout on `claude/inspiring-shannon-ls18nj`). The IR transceiver is unplugged. Results: `../../../TEST_RESULTS.md` (Serial L0, L1, L2).
+- **L0, L1 done; L2 mostly done; the service runs on serial** (`amp.driver = "serial"`, the shipped default since L3; container checkout on `claude/inspiring-shannon-ls18nj`). The IR transceiver is unplugged. Results: `../../../TEST_RESULTS.md` (Serial L0, L1, L2).
 - **Left in L2:** the remote check (Zone 2 off while playing stays off; an input change at the amp stays), with the user at the amp; the nightly job (read the log on 2026-12-06). The mains check is skipped (the user: a mains flip is hard on the stereo; Fix is the recovery).
-- **Left in L3:** the shipped-default flip (`config/common.toml`), only with the user's approval. Then a PR: `main` has commits this branch doesn't (PR #3).
+- **L3:** shipped default flipped to serial (`config/common.toml`, approved by the user), `live.toml` override removed; then main merged and a PR opened.
 - **Open defects and findings:** [`backlog.md`](backlog.md), the three "From L2" items (a lost first `PW?` after a replug leaves the service on "standby"; the amp answers `PW?` in standby; log the service's own power commands at INFO), plus the settle-model item from L0.
 
 Safety for every step: levels sent stay at or below -30 dB unless the user asks; never above the zone's cap. Only CX901 ground and pins 3/4 are wired; the FTDI's VCC (red) is never connected. Pin numbers are counted as in `../../../../PLAN.md` (from the top of the p.94 foil drawing), not JST numbers.

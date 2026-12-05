@@ -250,12 +250,14 @@ def test_serial_device_overrides_the_config() -> None:
 
 
 def test_serial_guard_only_under_the_serial_driver(
-    service: dict[str, bool], serial_toml: Path
+    service: dict[str, bool], serial_toml: Path, tmp_path: Path
 ) -> None:
     service["active"] = True
+    ir_toml = tmp_path / "ir.toml"
+    ir_toml.write_text(f'include = "{OPTION1}"\n[amp]\ndriver = "ir"\n')
     ir = runner.invoke(
         cli.app,
-        ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", OPTION1],
+        ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", str(ir_toml)],
     )
     assert ir.exit_code == 0, ir.output  # the IR service doesn't hold the port
     args = ["serial", "send", "PW?", "--wait-ms", "10", "--config", str(serial_toml)]

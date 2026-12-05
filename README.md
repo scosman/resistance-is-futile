@@ -7,7 +7,7 @@ Making an old Denon AVR-888 (plus an outdoor vintage amp) a great AirPlay 2 / Si
 shairport-sync AirPlay receivers in a Proxmox container, USB DACs, and a Python service (`software/`) that drives the Denon and the outdoor amp (via a smart plug in Homebridge).
 
 - **Serial driver (live since 2026-12-05):** the amp's UART at CX901, through an FTDI USB-TTL cable, with the SET_OPTION strap (R118) bridged so the 888 runs its serial port. Exact volume, power and input, and real state reads. Hardware: [`PLAN.md`](PLAN.md), evidence in [`docs/FINDINGS.md`](docs/FINDINGS.md); spec: [`software/specs/projects/serial_driver/`](software/specs/projects/serial_driver/).
-- **IR** (spec: [`software/specs/projects/ir_poc/`](software/specs/projects/ir_poc/)): the first working version, through an MCE USB IR transceiver. Kept in the code as the rollback and still the shipped default.
+- **IR** (spec: [`software/specs/projects/ir_poc/`](software/specs/projects/ir_poc/)): the first working version, through an MCE USB IR transceiver. Kept in the code as the rollback (`amp.driver = "ir"`).
 
 ## Superseded
 
