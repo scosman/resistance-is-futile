@@ -57,6 +57,8 @@ A working serial link is useless if the software side doesn't come together, so 
 - [ ] TODO: listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
   - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
+- [x] Listening and talking test (2026-12-05, `software/proxmox/serial/l0.sh`): works only after the strap fix below. Results: `software/TEST_RESULTS.md` (Serial).
+- [ ] **Solder a bridge across R118** (underside of the main CPU board, next to IC105; never R116): the SET_OPTION strap at the 2308CI value, which turns the serial port on. Read once at mains power-up, so without it the amp is an 888 again after the next unplug. `docs/FINDINGS.md` items 12–15, images `docs/images/r116_r118_set_strap_*.png`.
 - [ ] TODO: permanent cable routing and reassembly.
 - [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
 

@@ -99,3 +99,27 @@ The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lir
 - **MacBook onboard audio (card `PCH`, CS8409):** no playback volume or switch controls; on this MacBook the headphone jack is behind a second codec the mainline driver doesn't set up. Not used.
 - Decision: a second USB DAC (`CARD=OUTDOOR`), with shairport-sync software volume.
 - Homebridge at 192.168.1.28:8581: Homebridge 2.0.2, homebridge-config-ui-x 5.23.0; `sessionTimeout` 788400000 s (25 years), not inactivity-based, so one login token lasts. `/api/auth/check` and `/api/accessories/<id>` need the token (401 without).
+
+## Serial (L0 on the bench, Mac + FTDI `ABBLF71X`, 2026-12-05)
+
+The serial driver's live stage ([`specs/projects/serial_driver/live_runbook.md`](specs/projects/serial_driver/live_runbook.md)). Details and the hardware story: [`../docs/FINDINGS.md`](../docs/FINDINGS.md) items 11–15.
+
+- **As shipped, the 888 doesn't run its UART** (CX901 pin 3 at 0 V with the amp on, nothing heard or obeyed). **Fixed by the SET_OPTION strap: R118 bridged** (2308CI value), read once at mains power-up. Pin 3 then idles at 4.99 V.
+- Wiring: GND → pin 5, adapter RX (yellow) → pin 3, adapter TX (orange) → 1 kΩ → pin 4. Adapter TTL level 5.15 V.
+
+| Check | Result |
+| --- | --- |
+| Listen (knob, input change) | Clean lines: `MV435` + `MVMAX 98` per 0.5 dB click; input change sends `PSFRONT A`, `SICD`, `MSSTEREO`, `SDAUTO`, `DCAUTO`, `CV.. 50` ×9, `MVMAX 98` |
+| `PW?` | `PWON`, `MUOFF`, `Z2MUOFF`, `MUOFF` |
+| `ZM?` / `MV?` / `SI?` / `MU?` | `ZMON` + `MUOFF` / `MV43` + `MVMAX 98` / `SICD` / `MUOFF` |
+| `Z2?` | `Z2SOURCE`, `Z240`, `Z2OFF` (source, level, power) |
+| `MV44` | display -36 dB; echoed `MV44` + `MVMAX 98` |
+| `Z2ON` / `Z235` / `Z2OFF` | Zone 2 on, -45 dB, off; echoed `Z2ON` (+ `Z2MUOFF`, `PSFRONT A`) / `Z235` / `Z2OFF` |
+| `PWSTANDBY` | standby; `PWSTANDBY`, `ZMOFF` |
+| `PWON` from standby | **wakes the amp** (no IR wake fallback needed) |
+| After `PWON` | burst `PWON`, `ZMON`, `MUOFF`, `Z2MUOFF`, `MUOFF`, `PSFRONT A`, `MV44`, `MVMAX 98` within 0.2 s; `MV?` answered from +0.2 s; `MSSTEREO` at +3.0 s and +4.7 s. Main came back on; Zone 2 (off before) stayed off |
+| Parser | every line above parses as the driver expects (`MVMAX`, `PS`, `MS`, `SD`, `DC`, `CV` as ignored lines) |
+
+Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ctrl-C and a retry worked). The service holds the port open on Linux, so this doesn't apply there.
+
+Open: whether a level set is applied right after `PWON` (the driver waits `settle_s` = 4.0 s; the amp answers queries from +0.2 s); the 2Way Remote menu item (leave "Not Used"); the R118 bridge to be soldered.
