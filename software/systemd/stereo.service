@@ -9,7 +9,7 @@ Requires=nqptp.service
 [Service]
 User=stereo
 Group=stereo
-SupplementaryGroups=audio
+SupplementaryGroups=audio dialout
 WorkingDirectory=@SOFTWARE_DIR@
 # Runs as root (+) so the service user only ever reads the venv, and picks up dependency changes
 # after `git pull`. If it fails (-), the service still starts on the current venv.

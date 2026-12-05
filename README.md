@@ -4,12 +4,13 @@ Making an old Denon AVR-888 (plus an outdoor vintage amp) a great AirPlay 2 / Si
 
 ## Current direction
 
-**IR proof of concept** — spec: [`software/specs/projects/ir_poc/`](software/specs/projects/ir_poc/) (active spec project).
-shairport-sync AirPlay receivers on the Proxmox host, USB DACs, and a Python service that drives the Denon over IR (thin ESP32 transmitter) and the outdoor amp via a Home Assistant smart plug. No case opening.
+shairport-sync AirPlay receivers in a Proxmox container, USB DACs, and a Python service (`software/`) that drives the Denon and the outdoor amp (via a smart plug in Homebridge).
 
-## Parked for later
+- **Serial driver (live since 2026-12-05):** the amp's UART at CX901, through an FTDI USB-TTL cable, with the SET_OPTION strap (R118) bridged so the 888 runs its serial port. Exact volume, power and input, and real state reads. Hardware: [`PLAN.md`](PLAN.md), evidence in [`docs/FINDINGS.md`](docs/FINDINGS.md); spec: [`software/specs/projects/serial_driver/`](software/specs/projects/serial_driver/).
+- **IR** (spec: [`software/specs/projects/ir_poc/`](software/specs/projects/ir_poc/)): the first working version, through an MCE USB IR transceiver. Kept in the code as the rollback (`amp.driver = "ir"`).
 
-- **RS-232 mod** (tap CX901 on the main CPU board for exact serial control): [`PLAN.md`](PLAN.md), evidence in [`docs/FINDINGS.md`](docs/FINDINGS.md). Upgrade path if IR's UX isn't good enough.
+## Superseded
+
 - **RS-232-based validation spec**: [`software/specs/projects/validation/`](software/specs/projects/validation/) (superseded by `ir_poc`).
 
 ## Layout
@@ -20,4 +21,4 @@ shairport-sync AirPlay receivers on the Proxmox host, USB DACs, and a Python ser
 | `docs/research/` | Web research notes (IR volume, UX of the stack, prior art, dock port, buy-instead alternatives) |
 | `docs/images/` | Annotated service-manual drawings and photos |
 | `docs/reference/` | AVR-2308CI/AVR-888 service manual |
-| `PLAN.md` | RS-232 mod plan (parked) |
+| `PLAN.md` | RS-232 (serial) mod plan: done, cable wired permanently |

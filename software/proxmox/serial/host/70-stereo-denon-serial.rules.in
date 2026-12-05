@@ -1,0 +1,11 @@
+# FTDI FT232R USB-TTL adapter wired to the Denon AVR-888's CX901 header (UART, 9600 8N1), for
+# stereo's serial driver. Installed by install-host.sh with @SERIAL@ filled in.
+# Stable /dev/denon-serial; ModemManager keeps off it; on every plug systemd runs
+# stereo-denon-serial-node.service, which refreshes the container's node in
+# /var/lib/stereo-serial/.
+ACTION=="remove", GOTO="stereo_denon_serial_end"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", \
+  ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", ATTRS{serial}=="@SERIAL@", \
+  SYMLINK+="denon-serial", ENV{ID_MM_DEVICE_IGNORE}="1", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="stereo-denon-serial-node.service"
+LABEL="stereo_denon_serial_end"

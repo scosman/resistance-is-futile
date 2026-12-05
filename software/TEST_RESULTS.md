@@ -113,3 +113,74 @@ The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lir
 - Decision: a second USB DAC (`CARD=OUTDOOR`), with shairport-sync software volume.
 - Homebridge at 192.168.1.28:8581: Homebridge 2.0.2, homebridge-config-ui-x 5.23.0; `sessionTimeout` 788400000 s (25 years), not inactivity-based, so one login token lasts. `/api/auth/check` and `/api/accessories/<id>` need the token (401 without).
 - **Plug (2026-11-30):** TP-Link HS103 "Outdoor speakers" (Homebridge "Plug 2", `plug_accessory` `091918d4…966e`; the "Outdoor Speakers" switch is an old dummy). `HomebridgeRest.switch` from the container: off/on, state read back each time, and the user's dashboard followed both. Left off.
+
+## Serial (L0 on the bench, Mac + FTDI `ABBLF71X`, 2026-12-05)
+
+The serial driver's live stage ([`specs/projects/serial_driver/live_runbook.md`](specs/projects/serial_driver/live_runbook.md)). Details and the hardware story: [`../docs/FINDINGS.md`](../docs/FINDINGS.md) items 11–15.
+
+- **As shipped, the 888 doesn't run its UART** (CX901 pin 3 at 0 V with the amp on, nothing heard or obeyed). **Fixed by the SET_OPTION strap: R118 bridged** (2308CI value), read once at mains power-up. Pin 3 then idles at 4.99 V.
+- Wiring: GND → pin 5, adapter RX (yellow) → pin 3, adapter TX (orange) → 1 kΩ → pin 4. Adapter TTL level 5.15 V.
+
+| Check | Result |
+| --- | --- |
+| Listen (knob, input change) | Clean lines: `MV435` + `MVMAX 98` per 0.5 dB click; input change sends `PSFRONT A`, `SICD`, `MSSTEREO`, `SDAUTO`, `DCAUTO`, `CV.. 50` ×9, `MVMAX 98` |
+| `PW?` | `PWON`, `MUOFF`, `Z2MUOFF`, `MUOFF` |
+| `ZM?` / `MV?` / `SI?` / `MU?` | `ZMON` + `MUOFF` / `MV43` + `MVMAX 98` / `SICD` / `MUOFF` |
+| `Z2?` | `Z2SOURCE`, `Z240`, `Z2OFF` (source, level, power) |
+| `MV44` | display -36 dB; echoed `MV44` + `MVMAX 98` |
+| `Z2ON` / `Z235` / `Z2OFF` | Zone 2 on, -45 dB, off; echoed `Z2ON` (+ `Z2MUOFF`, `PSFRONT A`) / `Z235` / `Z2OFF` |
+| `PWSTANDBY` | standby; `PWSTANDBY`, `ZMOFF` |
+| `PWON` from standby | **wakes the amp** (no IR wake fallback needed) |
+| After `PWON` | burst `PWON`, `ZMON`, `MUOFF`, `Z2MUOFF`, `MUOFF`, `PSFRONT A`, `MV44`, `MVMAX 98` within 0.2 s; `MV?` answered from +0.2 s; `MSSTEREO` at +3.0 s and +4.7 s. Main came back on; Zone 2 (off before) stayed off |
+| Parser | every line above parses as the driver expects (`MVMAX`, `PS`, `MS`, `SD`, `DC`, `CV` as ignored lines) |
+
+Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ctrl-C and a retry worked). The service holds the port open on Linux, so this doesn't apply there.
+
+**Sets after `PWON`:** measured in one process (`l0.sh wake-set MV40`: `PWON`, then `MV40` every 0.25 s until echoed), five runs: first accepted at 6.09–6.15 s after `PWON`, echo 40 ms after the send. Before that, sets are dropped silently (no echo); queries are answered from +0.02 s, and `MSSTEREO` arrives at ~2.9 s and ~4.7–5.0 s. `amp.serial.settle_s` = 6.5. This matches the ~6 s the amp ignored IR after waking. **A set to the level a zone already has is never echoed** (`wake-set` with the amp already at -40 dB ran until stopped).
+
+2Way Remote (Option Setup, visible in 2308CI mode): "Not Used", left as is.
+
+R118 bridge soldered (2026-12-05): 0 Ω across R118, R116 not bridged (VREF ≈ 259 Ω to ground in-circuit); after a mains cold start, `l0.sh` control works; `wake-set MV42` accepted 6.10 s after PWON (echo at 6.14 s), unchanged.
+
+Permanent wiring done and case closed (2026-12-05): joints soldered and heat-shrunk, 1 kΩ in series on pin 4, unused FTDI wires insulated; `./l0.sh query` works with the case closed.
+
+Open: check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the 2308CI strap reset them.
+
+## Serial (L1 in container 120, 2026-12-05)
+
+Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120` on `cellar`, container rebooted. Container checkout on `claude/inspiring-shannon-ls18nj` (`3ae990f`), `install.sh` re-run: `stereo` is in `dialout`, the service stays on IR. The MCE IR transceiver is unplugged, so `stereo doctor` fails only "LIRC open" (`/dev/lirc-mce` is the empty placeholder of a missing bind source): expected.
+
+| Check | Result |
+| --- | --- |
+| Node | `/dev/stereo-serial/denon-serial`, `crw-rw---- root dialout 188,0` |
+| `l0.sh send PWON` (root, `DEV=` the node) | wakes the amp; usual burst |
+| `stereo serial query` (as `stereo`) | amp on, main on, input AUX (left there by hand), -40 dB; Zone 2 off, -45 dB; every line parses (`MVMAX 98` not parsed, as designed); 0.7 s for the full read |
+| `stereo serial test-power` | from standby: `PW?` answered `PWSTANDBY` in 17 ms; `PWON` answered in 22 ms; "settle" 0.06 s (query time, see the backlog item); its `MV40` probe was the current level, so no echo ("not confirmed"), as known from L0; back to standby |
+| `stereo serial test-volume --zone both` | main -50/-40/-60/-45 dB confirmed in 35–41 ms; Zone 2 the same in 27–36 ms; display not watched (user away) |
+| `stereo serial listen` | knob: `MV355`…`MV37`…`MV35` parse (half-dB steps); Zone 2 level `Z236`/`Z237`/`Z235`; Zone 2 power from the remote: `Z2OFF`, then `Z2ON` + `Z2MUOFF` + `PSFRONT A` (two cycles); input change: `SICD` + the usual burst; new lines `XMCH NAME`, `XMARTIST`, `XMTITLE`, `XMXMID`, `XMSIGNAL NOSIGNAL` (XM tuner, space-padded) after `Z2SOURCE`: not parsed, as wanted |
+| FTDI unplug/replug on `cellar` during `listen` | `link down`, `link up` 4.0 s later (the user waited ~5 s before the replug), knob lines at once after; no container restart |
+
+- **`PW?` is answered in standby** after a serial `PWSTANDBY` (twice here). Before the first `PWON` of this session (amp in standby since the bench), a raw `PW?`/`MV?` from root got no reply; that test was a quick shell read and may itself be the reason. L2's mains check will show whether an idle amp answers `PW?` after a real standby.
+
+**L1 passed.**
+
+## Serial (L2, the full app on serial, 2026-12-05)
+
+`config/live.toml` `amp.driver = "serial"` (`c4eee82`); `stereo doctor` clean (IR checks skipped; port checks skipped while the service holds the port).
+
+| Check | Result |
+| --- | --- |
+| Play from standby (amp in standby by the remote) | works: wake, both zones on, CD, levels; first state read 7 s after the session took the zones (`PWON` + 6.5 s settle) |
+| Knob, then phone volume | knob lines logged "changed at the amp"; the next phone volume set main exactly to the curve (AirPlay -17.89 dB → -43.5 dB) |
+| Amp settings (on-screen menu) | confirmed by the user (Power On Level, Zone 2 enabled and source, Speakers A/B) |
+| Record player on (HA), knob | Record Volume slider follows the knob |
+| FTDI unplug ~8 s while playing | link down, "Amp connected" off, link up and on again, no restart. **Defect:** the first `PW?` after link up got no reply, the service took the amp (on) as standby and stopped polling; restart fixed it. Backlog (serial_driver) |
+| `PW?` in standby (remote button) | answered `PWSTANDBY` in 17 ms, 3 of 3: the amp is not silent in standby |
+| iPhone volume, big jump (≈30% → 80%) | "almost instant" (user), far faster than IR; exact: AirPlay -12.00 dB → main -31.5 dB, Zone 2 -43.0 dB (main − 11.5) |
+| Siri "set volume to 50" | Siri misbehaved; it may have worked after a long delay (set 10%), likely not this service (user); not looked into (AirPlay volume events aren't in the INFO log) |
+| HA Fix while playing | read main -30.5 / Zone 2 -42.0 (1 dB off), set both back to the curve; done in 0.5 s. Record Volume in HA jumped: backlog (record player options) |
+| Amp mains off/on (smart plug) | **skipped by the user**: a mains flip is hard on the stereo; Fix is the recovery |
+| Pause → standby | standby at exactly 5 min (user, in HA); log: `standby` both zones at 23:15:32; status: both off, resume levels kept (-31.5 / -43.0 dB, CD) |
+| Resume from standby | audio back after the usual 6–7 s (user); state read 7.0 s after the session took the zones (main on; Zone 2 off from the standby), then Zone 2 on: both at the resume levels |
+| Remote: Zone 2 off while playing, input change | not done yet (needs the user at the amp) |
+| Nightly | check the log on 2026-12-06 |

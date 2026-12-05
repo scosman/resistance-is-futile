@@ -1,15 +1,16 @@
 # stereo
 
-The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host) and the outdoor amp switched by a TP-Link smart plug in Homebridge. Spec: [`specs/projects/ir_poc/`](specs/projects/ir_poc/).
+The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over its serial port (an FTDI USB-TTL adapter on the amp's UART header; `amp.driver = "serial"`, the default, live since 2026-12-05) or over IR (an MCE USB IR transceiver on the Proxmox host; `amp.driver = "ir"`, the rollback), and the outdoor amp switched by a TP-Link smart plug in Homebridge. Specs: [`specs/projects/ir_poc/`](specs/projects/ir_poc/), [`specs/projects/serial_driver/`](specs/projects/serial_driver/).
 
 | Path | What |
 | --- | --- |
-| `src/stereo/` | The service and CLI (`stereo run`, `status`, `doctor`, `ir ...`) |
+| `src/stereo/` | The service and CLI (`stereo run`, `status`, `doctor`, `ir ...`, `serial ...`) |
 | `config/` | `option1.toml` (one "Stereo" target for both zones), `option2.toml` (one target per zone), shared `common.toml` |
 | `.env.example` | Secrets template; `install.sh` copies it to the git-ignored `.env` |
 | `install.sh` | In-container installer (idempotent) |
 | `systemd/` | `stereo.service` and the `nqptp` drop-in, installed by `install.sh` |
 | `proxmox/create-container.sh` | Creates the container on the Proxmox host |
+| `proxmox/serial/` | Host udev rule and container passthrough for the Denon serial adapter (`create-container.sh --serial`) |
 | `irtx/` | The LIRC (MCE USB) transmitter package `stereo` uses for `ir.transport = "lirc"`, with its own checks; `irtx/deploy/` sets up the host and the container passthrough |
 | `TEST_RESULTS.md` | Live-stage findings and measured values (transmitter paths, limits, timings) |
 | `BACKLOG.md` | Enhancements and known minor issues, not scheduled |
@@ -49,7 +50,7 @@ set -a && . ./.env && set +a && curl -s -H "Authorization: Bearer $HOMEBRIDGE_TO
   | python3 -c 'import json,sys; [print(a["uniqueId"], a.get("serviceName")) for a in json.load(sys.stdin) if any(c.get("type") == "On" for c in a.get("serviceCharacteristics", []))]'
 ```
 
-The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) drives the Denon.
+The shipped default is the serial driver (section 5). The IR steps below (the USB IR transceiver, `ir.transport = "lirc"`) are for an IR install or the rollback (`amp.driver = "ir"`).
 
 ### 2. Proxmox host
 
@@ -105,6 +106,44 @@ The ESP32 IR blaster is out (see `BACKLOG.md`); the `esphome` transport code sta
 
 L2 (IR timing and settle tests, AirPlay checks) and L3 (final config, cutover) are in [`implementation_plan.md`](specs/projects/ir_poc/implementation_plan.md).
 
+### 5. Serial adapter (`amp.driver = "serial"`)
+
+The serial driver talks to the Denon's UART (CX901 header, 9600 8N1, 5 V TTL) through an FTDI FT232R USB-TTL adapter (`lsusb -d 0403:6001`) plugged into the host. Only ground and the amp's TX/RX pins are wired (the adapter's TX through 1 kΩ); the adapter's VCC stays unconnected. Wiring and pin numbers: [`../PLAN.md`](../PLAN.md). The full live checklist (L0 to L3) is [`live_runbook.md`](specs/projects/serial_driver/live_runbook.md).
+
+**L0, before any project code** (case open; on the host or a Mac on the bench; find the pins, then listen, then queries only). [`proxmox/serial/l0.sh`](proxmox/serial/l0.sh) opens and configures the port on every call (bash, `stty`, `od`, `perl`; Linux or macOS):
+
+```sh
+./proxmox/serial/l0.sh find         # device and the adapter's USB serial number
+./proxmox/serial/l0.sh listen 20    # turn the knob: expect lines like "M V 4 5 5 \r"
+./proxmox/serial/l0.sh query        # PW? ZM? MV? SI? Z2? MU? and each reply
+```
+
+No lines on either pin, or no replies after swapping TX/RX once: stop and stay on IR. The runbook has the set, standby/wake and settle steps.
+
+**Host setup and passthrough.** For a new container add `--serial` to `create-container.sh` (with `--serial-number X` if the adapter isn't plugged in yet). For the existing one, from the directory `proxmox/` was copied to:
+
+```sh
+./proxmox/serial/host/install-host.sh          # udev symlink /dev/denon-serial, node refresh on every plug
+./proxmox/serial/lxc/serial-passthrough.sh 120 && pct reboot 120
+```
+
+The container sees the adapter at `/dev/stereo-serial/denon-serial` (owned by its root:dialout). Unplugging and replugging needs no container restart; the container also starts without the adapter. Details: [`proxmox/serial/README.md`](proxmox/serial/README.md).
+
+**In the container**, re-run `install.sh` (adds `stereo` to `dialout`; the unit gets `SupplementaryGroups=audio dialout`), then with the service stopped, or still on IR:
+
+```sh
+runuser -u stereo -- stereo serial query                 # the amp's state, as the service reads it
+runuser -u stereo -- stereo serial listen --seconds 20   # every line the amp sends; sends nothing
+stereo serial send 'PW?'                                 # one raw command (CR appended)
+stereo serial set main -40                               # one exact level, with the time to the amp's echo
+stereo serial test-power                                 # from standby: wake, measure the settle, standby
+stereo serial test-volume --zone both                    # jumps -50, -40, -60, -45 dB per zone; check the display
+```
+
+The tools read `[amp.serial]` whatever `amp.driver` says. They refuse to run while `stereo.service` is active only under `amp.driver = "serial"` (the service holds the port), unless `--force`. Levels are never sent above a zone's cap, and the test patterns stay at or below -30 dB unless `--allow-above`.
+
+The shipped default is `amp.driver = "serial"` (since 2026-12-05). To switch, set `amp.driver` in the config the service uses (`STEREO_CONFIG`), `systemctl restart stereo`, and run `stereo doctor`: under serial it checks the device node, the `stereo` user's access, that the port opens and that the amp answers `PW?` (a warning, not a failure, when it doesn't; L2 found the amp answers in standby too: [`backlog.md`](specs/projects/serial_driver/backlog.md)), and skips the IR checks. Back to IR: set `"ir"`, plug in the transceiver, `pct reboot 120` (its node is captured at container start).
+
 ## Updates
 
 ```sh
@@ -133,6 +172,24 @@ transport = "fake"
 ```sh
 uv run stereo run --dev --config .state/dev.toml
 uv run stereo ir test-volume --gap-ms 150 --transport fake
+```
+
+For the serial driver, a model amp runs in-process with `device = "fake"` (it starts in standby):
+
+```toml
+# .state/dev-serial.toml
+include = "../config/option1.toml"
+
+[amp]
+driver = "serial"
+
+[amp.serial]
+device = "fake"
+```
+
+```sh
+uv run stereo run --dev --config .state/dev-serial.toml
+uv run stereo serial test-power --device fake
 ```
 
 Without shairport-sync installed the receivers log errors and retry; everything else runs.

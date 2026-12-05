@@ -1,15 +1,16 @@
 """`AmpReconciler`: one task that owns the driver and moves the amp toward the desired state.
 
-The Controller says what each zone should be doing (`set_desired`) and asks for maintenance
-(`request`). The loop runs one unit of work at a time (one press or one chunk of presses),
-re-reading the desired state between units, so a newer target simply replaces the old one.
+The Controller (through `ButtonAmp`) says what each zone should be doing (`set_desired`) and
+asks for maintenance (`request`). The loop runs one unit of work at a time (one press or one
+chunk of presses), re-reading the desired state between units, so a newer target simply
+replaces the old one.
 
 Desired-state contract for maintenance: while a repair runs, the zone's desired state is what
 the repair restores (input and level); the repair powers the zone on if it has to and, when
 `then_off`, off at the end unless the zone is then desired on. With `then_off=False` the job
 reports done before the off; a zone desired off is then powered off by the normal path. A
-repair is dropped as soon as `set_desired(..., playing=True)` arrives for its zone. Recorded in
-controller.md (RepairJob).
+repair is dropped as soon as `set_desired(..., playing=True)` arrives for its zone. `ButtonAmp`
+(button.py) requests repairs and relies on this contract.
 
 Anchors and playback (functional spec: "never jump up", anchors "only while silent"): while a
 zone is playing, volume changes don't anchor a partly known range: it is stepped from its top,
@@ -33,6 +34,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from stereo.amp.amp import FixJob, JobOutcome, NightlyJob
 from stereo.amp.driver import AmpDriver, ZoneCaps
 from stereo.amp.model import Level, ZoneDesired, ZoneId
 from stereo.clock import Clock, TimerHandle
@@ -45,15 +47,6 @@ FLOOR_MARGIN_PRESSES = 2
 
 
 @dataclass(frozen=True)
-class FixJob:
-    """HA "Fix stereo volume": for each zone with a desired state, re-send its power code (and,
-    if desired on, its input) whatever the believed state, then re-anchor each zone that is on
-    and step back."""
-
-    zones: tuple[ZoneId, ...]
-
-
-@dataclass(frozen=True)
 class RepairJob:
     """Standby repair: anchor, back to the desired level and input, then off."""
 
@@ -63,15 +56,9 @@ class RepairJob:
     zone that is desired off)."""
 
 
-@dataclass(frozen=True)
-class NightlyJob:
-    """Nightly reset: repair every zone (powering it on first), then POWER_OFF."""
-
-    zones: tuple[ZoneId, ...]
-
-
 type Job = FixJob | RepairJob | NightlyJob
-type JobOutcome = Literal["done", "dropped"]
+"""Over IR, Fix re-anchors each zone that is on, then steps back; Nightly repairs every zone
+(powering it on first), then sends POWER_OFF."""
 type _Unit = Callable[[], Awaitable[None]]
 
 

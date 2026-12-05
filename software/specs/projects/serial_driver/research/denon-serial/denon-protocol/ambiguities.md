@@ -1,0 +1,30 @@
+# Ambiguities and gaps in the 5.4.0 protocol (AVR-888 / AVR-2308CI)
+
+Research date: 2026-11-30. Each item says what the document says, why it is unclear, and how the driver should handle it until a bench test decides. Document quotes are from [Ver. 5.4.0 (AVR-888 copy)](https://www.manualowl.com/m/Denon/AVR-888/Manual/170519?page=1) / [AVR-2308CI PDF](https://downloads.denon.com/documentmaster/us/avr-2308ciserialprotocol_ver540.pdf).
+
+| # | Topic | What the doc says | The ambiguity | Safe handling |
+|---|---|---|---|---|
+| 1 | Duplex | "Communication system : A half duplex" vs "A) COMMAND is receivable also during transmission of EVENT." | Contradictory. | Do not wait for silence before sending, but keep one command in flight at a time. |
+| 2 | Command spacing | Nothing. | No minimum gap is documented for this generation (50 ms is from 2015 documents). | Space commands ≥ 50 ms anyway; serialise. |
+| 3 | Reply time | "The RESPONSE should be sent within 200ms of receiving the COMMAND." | "Should", and only for `?` requests. Says nothing about event latency after a set, or about events from the knob. | Allow well over 200 ms (Home Assistant uses 2.0 s). Do not treat a late line as an error. |
+| 4 | Echo after a set | Nothing. Events are defined as results "when a system is operated directly". | Whether `MV455` from the controller produces an `MV455` event is not stated. The AVR-2308 field log (Z2ON → `Z2ON`…) suggests yes for at least `Z2ON`. | After a set, send the matching `?` if you need confirmation, rather than relying on an echo. |
+| 5 | Reply vs event | "The form of RESPONSE presupposes that it is the same as that of EVENT." | Cannot tell them apart. | Update state from every line, whatever caused it. Correlate `?` replies by prefix. |
+| 6 | `Z2?` reply shape | "Z2? Return Z2 Status"; rule H says requests answer "by all the commands with which an EVENT exists". | Number and order of lines undocumented (power? source? volume? all three?). | Treat `Z2?` as multi-line. Collect `Z2…` lines for a short window and do not assume order. |
+| 7 | `Z2SOURCE` | "MULTI ZONE-2 mode cancel". | Could mean "Zone 2 follows main source" (later documents) or "leave Zone 2 mode". | Avoid it. Select an explicit source (`Z2CD`, etc.). |
+| 8 | Zone 2 half-dB | "Z2 COMMAND : "\*" parameter uses two ASCII characters." | Clear for 5.4.0 (whole dB only). But the Home Assistant library accepts an optional half step for Z2 (it serves later models too). | Send two digits only; round to whole dB. Parse a 3-digit Z2 value defensively. |
+| 9 | Zone 2 range lower bound | Command: "\*\*:10 to 99"; event: "10 = -70dB 99 = ---(MIN)". | Values `00`–`09` are undefined for Z2. | Clamp to 10–98, plus 99 for "---". |
+| 10 | `MV99` vs `MV00` | "-80.0dB : MV00", "--- : MV99", "I) … minimum level of MASTER VOLUME defines "99"". | Both are "bottom", but they mean different things. Later firmware changed the meaning of `00`. | Map `99` to "---" (muted floor) and `00` to -80.0 dB. Never compute 99 − 80. |
+| 11 | `MVUP`/`MVDOWN` step | "MASTER VOLUME UP/DOWN". | Step size not stated (likely 0.5 dB). | Use absolute `MV` sets only. |
+| 12 | `MVMAX` | Not in the document. | Modern firmware sends it; unknown for this generation. | Ignore lines starting `MVMAX`. |
+| 13 | Volume Limit | Owner's manual: Volume Limit OFF/–20/–10/0 dB, main and Zone 2. | Whether serial `MV` above the limit is clamped, refused or obeyed. | Read back with `MV?` after a set. |
+| 14 | Mute and volume | Owner's manual (Zone 2): mute "To cancel, either adjust the volume or press [MUTING] again." | Does a serial `MV` set unmute (and emit `MUOFF`)? | Expect a `MUOFF` event after an `MV` set. |
+| 15 | `PW` vs `ZM` vs `Z2` power | Three separate commands; no rules. | Field reports: zone-off does not sleep the chassis; `Z2ON` from standby wakes it. | To turn fully off: `Z2OFF`, `ZMOFF` as needed, then `PWSTANDBY`. |
+| 16 | Serial in standby | Rule K only. | Doc silent. Service-manual pin table: RXD1 stays an input in standby, TXD1 is driven low. So the unit can hear `PWON` but cannot reply. The 2308CI manual's "turn off from the external controller" ritual suggests the wake path depends on how standby was entered. | Treat no reply in standby as normal. Use `PWON` to wake, then wait 4 s and re-query. |
+| 17 | 2Way Remote | 2308CI menu item; absent from the 888 menu. | Default unknown. On the AVR-989 the equivalent setting takes the port away from serial control. | Bench test. If the 888 never answers, this (or a SET_OPTION model strap) is a candidate cause. |
+| 18 | What follows `PWON` | Nothing. | Field log shows a burst including `PSFRONT A` (undocumented), repeated `MUOFF`/`MSVIRTUAL`. | Parse unknown prefixes without error; tolerate duplicates. |
+| 19 | Undocumented prefixes | Tables are presented as complete. | `PSFRONT A` seen on a real 2308. | Log and ignore unknown lines. |
+| 20 | Input names | `SI` list: PHONO CD TUNER DVD TV/CBL VCR DVR V.AUX XM IPOD AUX. | 888 front panel calls one input "DVD/HDP" (no `HDP` in the protocol). Renaming sources (8 chars) may or may not affect the codes. | Use protocol codes, not display names. Treat `SIDVD` as DVD/HDP (inference). |
+| 21 | Framing name | "Synchronous system : Tone step synchronization". | A mistranslation; means start-stop (async) framing. | 9600 8N1, as stated. |
+| 22 | SV request | Rule H: "… not need to the another request commands(ex. SV command)" but the table lists `SV?`. | Unclear whether `SV?` is answered. | Not needed by the driver. |
+| 23 | Rule G ordering | "When SURROUND MODE is changed, before returning SURROUND MODE after change as EVENT, the present SURROUND MODE is returned." | Two `MS` lines, old one first. | Last `MS` line wins. |
+| 24 | Line terminator inbound | CR only. | No statement about LF tolerance on input. A user found `Z2OFF` needed twice from minicom but worked with `echo -ne "Z2OFF\r"` ([core#172692](https://github.com/home-assistant/core/issues/172692)). | Send exactly `CMD<CR>`, no LF, no leading bytes. |

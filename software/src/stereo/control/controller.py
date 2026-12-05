@@ -2,32 +2,34 @@
 
 Consumes one queue of receiver events, HA commands and timer events. Every handler is
 synchronous: it updates the state, recomputes what each zone should be doing and tells the
-reconciler, so each event is handled atomically.
+amp (`Amp`), so each event is handled atomically.
 
 Ownership: a zone has at most one owner, an AirPlay target (`"airplay:<key>"`) or the record
 player. It is desired on while it has an owner. A zone without one is desired off at the
-AirPlay input and its resume level (`last_level`), which is exactly what the standby repair
-restores: the reconciler's repair contract (controller.md, RepairJob) is that while a repair
-runs, the zone's desired state holds what it restores and `playing` is false; the repair powers
-the zone on and off itself and is dropped when `playing` turns true.
+AirPlay input and its resume level (`last_level`); the amp implementation decides how to get
+there (over IR, a standby repair: amp/button.py).
 
 `last_level[zone]` is the zone's level target. It follows the owning target's AirPlay volume
 (through the curve; Option 1 Zone 2 at the configured offset from main), and the Record Volume
-slider sets main's, whoever owns it, until the next AirPlay volume event.
+slider sets main's, whoever owns it, until the next AirPlay volume event. A level change made at
+the amp on an owned zone is adopted into it (clamped to the curve), without sending anything.
 
 Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
-releases or repairs it. A held zone whose believed state is fully known starts with desired =
-believed, so maintenance (Fix) has a level to return to.
+releases or resets it. A held zone whose believed state is fully known starts with desired =
+believed, so maintenance (Fix) has a level to return to. A zone whose power is unknown at
+startup (over serial: the amp hasn't been read yet) gets that treatment, and its standby timer,
+once the amp first reports it.
 """
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from stereo.amp.model import AmpState, Level, ZoneDesired, ZoneId
-from stereo.amp.reconciler import AmpReconciler, FixJob, Job, JobOutcome, NightlyJob, RepairJob
+from stereo.amp.amp import Amp, AmpJob, FixJob, JobOutcome, NightlyJob
+from stereo.amp.model import AmpState, Level, ZoneDesired, ZoneId, ZoneState
 from stereo.clock import Clock
 from stereo.config import Config
 from stereo.control.curve import VolumeCurve, valid_airplay_db
@@ -81,7 +83,7 @@ class Controller:
     def __init__(
         self,
         cfg: Config,
-        reconciler: AmpReconciler,
+        amp: Amp,
         clock: Clock,
         *,
         amp_state: AmpState,
@@ -91,7 +93,7 @@ class Controller:
         on_status: Callable[[ControllerStatus], None] | None = None,
     ) -> None:
         self._cfg = cfg
-        self._rec = reconciler
+        self._amp_ctl = amp
         self._clock = clock
         self._amp = amp_state
         self._store = store
@@ -104,12 +106,21 @@ class Controller:
         self._targets = {t.key: TargetState(airplay_db=saved_db.get(t.key)) for t in cfg.targets}
         self._owner: dict[ZoneId, str | None] = dict.fromkeys(ZoneId)
         self._last_level = {zone: self._startup_level(zone, saved) for zone in ZoneId}
+        self._level_guessed = {
+            zone
+            for zone in ZoneId
+            if not (saved is not None and zone in saved.last_level)
+            and not self._amp.zones[zone].level.exact
+        }
+        """Zones whose level target is the curve's bottom only for want of anything better."""
         self._record_on = saved.record_on if saved else False
         self._record_since = saved.record_since if saved and saved.record_on else None
         self._last_nightly = saved.last_nightly if saved else None
         self._held = set(ZoneId)
+        self._unread: set[ZoneId] = set()
+        """Zones whose power was unknown at `start()`: started once the amp reports them."""
         self._pushed: dict[ZoneId, tuple[ZoneDesired, bool]] = {}
-        self._jobs: list[Job] = []
+        self._jobs: list[AmpJob] = []
         self._status: ControllerStatus | None = None
         self._started = False
 
@@ -147,16 +158,28 @@ class Controller:
                 self._owner[zone] = RECORD
             self._arm_auto_off()
         for zone, z in self._amp.zones.items():
-            if z.on is not None and z.input is not None and z.level.exact:
-                desired = ZoneDesired(z.on, z.input, z.level.lo)
-                self._push(zone, desired, playing=self._owner[zone] == RECORD)
-            if z.on is True and self._owner[zone] != RECORD:
-                self._arm_standby(zone)
+            if z.on is None:
+                self._unread.add(zone)
+            else:
+                self._start_zone(zone, z)
         self._arm_nightly(self._clock.now())
         if self._outdoor is not None:
             self._outdoor.start()
         log.info("controller started", extra={"held": ",".join(sorted(self._held))})
         self._changed()
+
+    def _start_zone(self, zone: ZoneId, z: ZoneState) -> None:
+        """A held zone, as the amp is first known: desired = believed if fully known, and a
+        standby timer if it is on (unless it plays the record player). A level target that
+        was only a guess becomes the reported level."""
+        if zone in self._level_guessed and z.level.exact:
+            self._last_level[zone] = self._curves[zone].clamp(z.level.lo)
+        self._level_guessed.discard(zone)
+        if z.on is not None and z.input is not None and z.level.exact:
+            desired = ZoneDesired(z.on, z.input, z.level.lo)
+            self._push(zone, desired, playing=self._owner[zone] == RECORD)
+        if z.on is True and self._owner[zone] != RECORD:
+            self._arm_standby(zone)
 
     def handle(self, event: Event) -> None:
         if not self._started:
@@ -172,12 +195,42 @@ class Controller:
         self._changed()
 
     def on_amp_state(self, state: AmpState) -> None:
-        """The driver's `on_change`."""
+        """The amp's `on_change`."""
         self._amp = state
+        if self._started:
+            for zone in [zone for zone in self._unread if state.zones[zone].on is not None]:
+                self._unread.discard(zone)
+                if zone in self._held and zone not in self._pushed:
+                    self._start_zone(zone, state.zones[zone])
         self._changed()
 
-    def on_job_done(self, job: Job, outcome: JobOutcome) -> None:
-        """The reconciler's `on_job_done`."""
+    def on_amp_external(self, zone: ZoneId, z: ZoneState) -> None:
+        """The amp's `on_external`: a change made at the amp. An exact level on an owned zone
+        becomes its level target, clamped to the curve (so Record Volume follows the knob and
+        it is saved); nothing is sent, so a level above the cap stays where the knob put it.
+        Power and input changes are not adopted (the amp handles them).
+
+        A held zone (e.g. the record player's after a restart) has had nothing pushed but the
+        amp's own state, if anything: only its level changes there, never to the policy's power
+        and input, which the amp hasn't been asked for."""
+        if not z.level.exact or self._owner[zone] is None:
+            return
+        level = self._curves[zone].clamp(z.level.lo)
+        self._last_level[zone] = level
+        if zone in self._held:
+            pushed = self._pushed.get(zone)
+            if pushed is None:
+                self._changed()
+                return
+            desired, playing = dataclasses.replace(pushed[0], level=level), pushed[1]
+        else:
+            desired, playing = self._desired(zone)
+        self._pushed[zone] = (desired, playing)
+        self._amp_ctl.adopt(zone, desired, playing=playing)
+        self._changed()
+
+    def on_job_done(self, job: AmpJob, outcome: JobOutcome) -> None:
+        """The amp's `on_job_done`."""
         for i, pending in enumerate(self._jobs):
             if pending is job:
                 del self._jobs[i]
@@ -278,7 +331,7 @@ class Controller:
                 # Every zone with a desired state, on or off: Fix first re-sends its power code
                 # (a missed on or off is otherwise never corrected), then anchors the zones that
                 # are on and steps back to the desired level.
-                zones = tuple(zone for zone in ZoneId if self._rec.desired(zone) is not None)
+                zones = tuple(zone for zone in ZoneId if self._amp_ctl.desired(zone) is not None)
                 if zones:
                     self._request(FixJob(zones))
             case "record_player":
@@ -304,7 +357,7 @@ class Controller:
 
     def _record_off(self) -> None:
         """Switch off, auto-off or AirPlay preemption: each record zone goes back to its
-        AirPlay target if that is playing, else straight to the standby repair."""
+        AirPlay target if that is playing, else it is released (standby)."""
         if not self._record_on:
             return
         self._record_on, self._record_since = False, None
@@ -386,7 +439,7 @@ class Controller:
         denon = [t.key for t in self._cfg.targets if t.kind == "denon"]
         if any(self._targets[key].active for key in denon):
             return "a target is active"
-        if any(isinstance(job, RepairJob | NightlyJob) for job in self._jobs):
+        if self._amp_ctl.maintaining:
             return "a repair is running"
         return None
 
@@ -403,22 +456,20 @@ class Controller:
             self._follow_volume(owner.removeprefix(_AIRPLAY), zone)
 
     def _release(self, zone: ZoneId) -> None:
-        """No owner: desired off at what the repair restores, and the repair runs now (unless
-        the zone is known to be off already: nothing to restore it from).
+        """No owner: desired off at its resume level (over IR the amp runs the standby repair
+        to it now, unless the zone is known to be off already).
 
-        The repair restores the driving target's AirPlay level, not a Record Volume slider
-        level: with Power On Level = Last the next AirPlay start comes on at the restored
-        level, and only steps after the settle delay, so a louder record level would play
-        loud for that long."""
+        The resume level is the driving target's AirPlay level, not a Record Volume slider
+        level: with Power On Level = Last the next AirPlay start comes on at it, and only
+        steps after the settle delay, so a louder record level would play loud for that
+        long."""
         self._timers.cancel(_standby(zone))
         self._owner[zone] = None
         self._held.discard(zone)
         driver = self._cfg.zone_owner(zone)
         if driver is not None:
             self._follow_volume(driver.key, zone)
-        self._sync()  # the repair requires its desired state first
-        if self._amp.zones[zone].on is not False:
-            self._request(RepairJob(zone))
+        self._sync()
 
     def _desired(self, zone: ZoneId) -> tuple[ZoneDesired, bool]:
         """(desired state, playing)."""
@@ -429,9 +480,9 @@ class Controller:
         if owner is not None:
             playing = self._targets[owner.removeprefix(_AIRPLAY)].playing
             return ZoneDesired(True, z.airplay_input, level), playing
-        # What a repair restores: the AirPlay level of the zone's target when known, never a
-        # Record Volume level set while idle (that stays in `last_level` as the next record-on
-        # level). See `_release`.
+        # The resume level: the AirPlay level of the zone's target when known, never a Record
+        # Volume level set while idle (that stays in `last_level` as the next record-on level).
+        # See `_release`.
         driver = self._cfg.zone_owner(zone)
         restore = self._airplay_level(driver.key, zone) if driver is not None else None
         return ZoneDesired(False, z.airplay_input, level if restore is None else restore), False
@@ -446,11 +497,11 @@ class Controller:
         if self._pushed.get(zone) == (desired, playing):
             return
         self._pushed[zone] = (desired, playing)
-        self._rec.set_desired(zone, desired, playing=playing)
+        self._amp_ctl.set_desired(zone, desired, playing=playing)
 
-    def _request(self, job: Job) -> None:
+    def _request(self, job: AmpJob) -> None:
         self._jobs.append(job)
-        self._rec.request(job)
+        self._amp_ctl.request(job)
 
     # --- persistence and status --------------------------------------------------------
 

@@ -25,13 +25,23 @@ CMD_RECORD = "stereo/cmd/record"
 CMD_RECORD_VOLUME = "stereo/cmd/record_volume"
 RECORD_TOPIC = "stereo/record"
 RECORD_VOLUME_TOPIC = "stereo/main/pct"
-IR_CONNECTED_TOPIC = "stereo/ir_connected"
+AMP_CONNECTED_TOPIC = "stereo/amp_connected"
+OLD_IR_CONNECTED_TOPIC = "stereo/ir_connected"
+"""The "IR connected" entity's state topic before the serial driver."""
 ON, OFF = "ON", "OFF"
 UNKNOWN = "None"
 """What HA's MQTT sensors and binary sensors read as "unknown"."""
 
 ZONE_NAMES = {ZoneId.MAIN: "Main", ZoneId.ZONE2: "Zone 2"}
-DEVICE = {"identifiers": ["stereo"], "name": "Stereo", "model": "AVR-888 over IR"}
+MODELS = {"ir": "AVR-888 over IR", "serial": "AVR-888 over serial"}
+
+
+def device(cfg: Config) -> dict[str, Any]:
+    return {"identifiers": ["stereo"], "name": "Stereo", "model": MODELS[cfg.amp.driver]}
+
+
+def old_ir_connected_config(cfg: Config) -> str:
+    return f"{cfg.ha.discovery_prefix}/binary_sensor/stereo/ir_connected/config"
 
 
 def zone_db_topic(zone: ZoneId) -> str:
@@ -131,10 +141,10 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
     entities.append(
         (
             "binary_sensor",
-            "ir_connected",
+            "amp_connected",
             {
-                "name": "IR connected",
-                "state_topic": IR_CONNECTED_TOPIC,
+                "name": "Amp connected",
+                "state_topic": AMP_CONNECTED_TOPIC,
                 "device_class": "connectivity",
                 "entity_category": "diagnostic",
                 "payload_on": ON,
@@ -150,17 +160,17 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
             "availability_topic": STATUS_TOPIC,
             "payload_available": ONLINE,
             "payload_not_available": OFFLINE,
-            "device": DEVICE,
+            "device": device(cfg),
         }
         for component, object_id, payload in entities
     }
 
 
 def state_payloads(
-    cfg: Config, status: ControllerStatus | None, ir_connected: bool
+    cfg: Config, status: ControllerStatus | None, amp_connected: bool
 ) -> dict[str, str]:
-    """State topic → payload. Nothing but the IR link before the Controller's first status."""
-    states = {IR_CONNECTED_TOPIC: _on_off(ir_connected)}
+    """State topic → payload. Nothing but the amp link before the Controller's first status."""
+    states = {AMP_CONNECTED_TOPIC: _on_off(amp_connected)}
     if status is None:
         return states
     states[RECORD_TOPIC] = _on_off(status.record_on)
@@ -213,7 +223,7 @@ class HaBridge:
         self._mqtt = mqtt
         self._post: Callable[[HaCommand], None] | None = None
         self._status: ControllerStatus | None = None
-        self._ir_connected = False
+        self._amp_connected = False
         self._published: dict[str, str] = {}
         """State payloads published on the current connection."""
 
@@ -230,12 +240,18 @@ class HaBridge:
         self._status = status
         self._publish_state()
 
-    def on_ir_connection(self, connected: bool) -> None:
-        self._ir_connected = connected
+    def on_amp_connection(self, connected: bool) -> None:
+        """The active driver's link: the IR transmitter, or the serial amp."""
+        self._amp_connected = connected
         self._publish_state()
 
     def _on_connect(self) -> None:
         self._published.clear()
+        # "IR connected" became "Amp connected": empty retained payloads make HA drop the old
+        # entity and the broker forget its state. On every connect rather than once at
+        # start(): nothing can be published before the first connect.
+        for topic in (old_ir_connected_config(self._cfg), OLD_IR_CONNECTED_TOPIC):
+            self._mqtt.publish(topic, "", retain=True)
         for topic, payload in discovery(self._cfg).items():
             self._mqtt.publish(topic, json.dumps(payload, ensure_ascii=False), retain=True)
         self._publish_state()
@@ -243,7 +259,7 @@ class HaBridge:
     def _publish_state(self) -> None:
         if not self._mqtt.connected:
             return  # everything is published on the next connect
-        for topic, payload in state_payloads(self._cfg, self._status, self._ir_connected).items():
+        for topic, payload in state_payloads(self._cfg, self._status, self._amp_connected).items():
             if self._published.get(topic) != payload:
                 self._mqtt.publish(topic, payload, retain=True)
                 self._published[topic] = payload

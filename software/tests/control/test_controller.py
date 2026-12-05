@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from amp.rig import MAIN, ZONE2, make_config, truth
 
-from stereo.amp.model import LevelRange, ZoneDesired, ZoneState
+from stereo.amp.model import LevelRange, ZoneDesired, ZoneId, ZoneState
 from stereo.config import validate_config
-from stereo.control.curve import valid_airplay_db
+from stereo.control.curve import VolumeCurve, valid_airplay_db
 from stereo.control.store import SavedState
 from stereo.events import HaCommand, ReceiverEvent, TimerEvent
 from stereo.ir.fake import FakeZoneState
@@ -794,3 +794,76 @@ async def test_outdoor_events_go_to_the_outdoor_controller(make_crig: MakeRig) -
     await rig.receiver("outdoor", "pause")
     await rig.advance(STANDBY_S)
     assert rig.plug.states() == [True, False]
+
+
+# --- changes made at the amp ---------------------------------------------------------------
+
+
+def spy_adopt(rig: ControllerRig) -> list[tuple[ZoneId, ZoneDesired, bool]]:
+    """Records `Amp.adopt` calls instead of passing them on, so nothing reaches the IR."""
+    calls: list[tuple[ZoneId, ZoneDesired, bool]] = []
+
+    def adopt(zone: ZoneId, d: ZoneDesired, *, playing: bool) -> None:
+        calls.append((zone, d, playing))
+
+    rig.amp.adopt = adopt  # type: ignore[method-assign]
+    return calls
+
+
+def at_amp(level: int, input: str = "cd") -> ZoneState:
+    return ZoneState(True, input, LevelRange.at(level))
+
+
+async def test_external_level_is_adopted_clamped(make_crig: MakeRig) -> None:
+    rig = await started(make_crig)
+    await play(rig)
+    calls = spy_adopt(rig)
+    main = rig.cfg.amp.zones[MAIN]
+    mark, pushes = rig.mark(), len(rig.pushed)
+
+    rig.controller.on_amp_external(MAIN, at_amp(MAIN_LOUDER))
+    assert calls == [(MAIN, ZoneDesired(True, "cd", MAIN_LOUDER), True)]
+    assert rig.status.record_volume_pct == VolumeCurve.for_zone(main).to_pct(MAIN_LOUDER)
+    rig.controller.on_amp_external(MAIN, at_amp(main.cap_level + 10))
+    rig.controller.on_amp_external(MAIN, at_amp(main.min_level - 10))
+    assert [d.level for _, d, _ in calls] == [MAIN_LOUDER, main.cap_level, main.min_level]
+    assert rig.status.record_volume_pct == 0.0
+
+    # Adopting sends nothing, and the next event doesn't push it either; Option 1 Zone 2 stays.
+    await rig.receiver("stereo", "process_started")
+    await rig.settle()
+    assert rig.pushed[pushes:] == []
+    assert rig.sent_since(mark) == []
+    zone2 = rig.amp.desired(ZONE2)
+    assert zone2 is not None and zone2.level == ZONE2_MID
+
+    # The next AirPlay volume sets an exact level from AirPlay again.
+    await rig.receiver("stereo", "volume", DB_LOUDER)
+    await rig.settle()
+    assert rig.truth(MAIN).level == MAIN_LOUDER
+
+
+async def test_external_level_under_the_record_player_moves_record_volume(
+    make_crig: MakeRig,
+) -> None:
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    calls = spy_adopt(rig)
+    rig.controller.on_amp_external(MAIN, at_amp(-90, input="phono"))
+    assert calls == [(MAIN, ZoneDesired(True, "phono", -90), True)]
+    main = rig.cfg.amp.zones[MAIN]
+    assert rig.status.record_volume_pct == VolumeCurve.for_zone(main).to_pct(-90)
+
+
+async def test_external_change_on_an_unowned_or_inexact_zone_is_ignored(
+    make_crig: MakeRig,
+) -> None:
+    rig = await started(make_crig)
+    calls = spy_adopt(rig)
+    before = rig.status.record_volume_pct
+    rig.controller.on_amp_external(MAIN, at_amp(MAIN_LOUDER))  # idle: no owner
+    await play(rig)
+    rig.controller.on_amp_external(MAIN, ZoneState(True, "cd", LevelRange(-80, -60)))
+    assert calls == []
+    assert rig.status.record_volume_pct == before

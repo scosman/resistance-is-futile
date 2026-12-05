@@ -1,10 +1,10 @@
 # Denon AVR-888 RS-232 mod: build plan
 
-> **Status (2026-11-29): PARKED for later.** Current direction is the IR proof of concept: `software/specs/projects/ir_poc/`. This RS-232 (CX901) mod plan stays here as the upgrade path if IR's UX isn't good enough. Its hardware findings remain valid.
+> **Status (2026-12-05): done.** The mod is in (R118 bridged, FTDI cable wired to CX901, case closed) and the stereo runs on the serial driver (`software/specs/projects/serial_driver/`). Was parked 2026-11-29 for the IR proof of concept, which stays as the rollback. Stage 0 below is from before the IR work and is not tracked here.
 
 Goal: add serial (Denon RS-232 protocol) control to the AVR-888 by tapping the main processor's serial lines at the unused header CX901, so Home Assistant can set exact volume, power and input. The 888 runs the same firmware as the AVR-2308CI (CPU part 00D GEN 8610) but omits the serial chip and DB-9 port.
 
-Current working pinout (CX901, counted from the bottom in the manual photo): pins 3 and 4 = processor TX/RX (which is which TBD), pin 5 = probably ground (to confirm).
+Current working pinout (CX901, counted from the top of the p.94 foil drawing = from the bottom on the real board and in the manual photo; not JST pin numbers): **pin 3 = processor TX (pin 31, TXD1), pin 4 = processor RX (pin 32, RXD1), strongly confirmed from the drawings (2026-11-30)**; pin 5 = ground and pin 7 = 5V through R175 (pretty sure from the drawings; never connect pin 7). Meter checks still confirm all four. Details: docs/FINDINGS.md items 6–7.
 
 Background and evidence: see [docs/FINDINGS.md](docs/FINDINGS.md).
 
@@ -23,7 +23,7 @@ A working serial link is useless if the software side doesn't come together, so 
 
 - [ ] Look inside the amp (unplugged): top cover + right side panel off. Confirm CX901 is a 10-pin 2.0 mm header, check clearance for a plug, note which way pin 1 faces. Do the pin-5 ground continuity check while there.
 - [ ] Find a USB DAC with optical out (basement). Plug it into the Proxmox host, run `aplay -l`; if it shows up, plan A audio is confirmed. It must also have analog outputs: confirmed that Zone 2 cannot play optical/coax sources (AVR-888 owner's manual), so Zone 2 needs the DAC's analog out into an analog input (e.g. CD). See docs/research/prior_art_serial.md.
-- [ ] Re-trace which of CX901 pins 3/4 is TX vs RX (optional; the listening test also answers it).
+- [x] Re-trace which of CX901 pins 3/4 is TX vs RX: pin 3 = TX (pin 31), pin 4 = RX (pin 32). See docs/FINDINGS.md item 6.
 - Note: the serial parts are cheap and AliExpress is slow, so ordering them now, in parallel with research, is reasonable. The research gate mostly affects the software and the DAC choice.
 
 ## 1. Buy
@@ -36,30 +36,36 @@ A working serial link is useless if the software side doesn't come together, so 
   - Examples that fit: FTDI's own TTL-232R-5V cable; DSD TECH SH-U09C / SH-U09C2 (jumper to 5V); SH-U09C5 works but is a dongle with no cable.
   - Not an RS-232/DB-9 adapter. Avoid 3.3V-only (CP2102/CH340) boards.
   - Never connect the adapter's own 5V/VCC wire.
-  - Usual FTDI colours (check the label): black GND → CX901 ground; orange TXD → amp RX (via 1 kΩ while hunting); yellow RXD → amp TX; red VCC, brown CTS, green RTS → unused.
+  - Usual FTDI colours (check the label): black GND → CX901 ground; orange TXD → CX901 pin 4 (amp RX, via 1 kΩ while testing); yellow RXD → CX901 pin 3 (amp TX); red VCC, brown CTS, green RTS → unused.
 - [ ] Small extras: 1 kΩ resistor (series on adapter TX during pin hunting), fine test hooks, multimeter.
 
 ## 2. Research (while waiting for parts)
 
-- [ ] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1). Path: IC105 pin 31/32 → JV20/JV21 jumpers → series resistors (R162–R165 group) → CX901 pins 3/4.
-  - Fallback if the drawing is ambiguous: the live listening test in stage 4 identifies TX for sure.
-- [ ] Wait for parts.
+- [x] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1): pin 3 = TX, pin 4 = RX. Path: IC105 pin 31 → JV21, pin 32 → JV20 → series resistors (R162–R165 group) → CX901 pins 3/4. The listening test in stage 4 double-checks it.
+- [x] Wait for parts.
 
 ## 3. Case open (amp unplugged)
 
-- [ ] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
-- [ ] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
-- [ ] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
-- [ ] Ground: continuity from each candidate pin to the chassis, starting with pin 5. Also confirm pins 3 and 4 do NOT beep to ground.
-- [ ] TODO: plan for finding VCC/5V among the other pins.
+- [x] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
+- [x] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
+- [x] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
+- [x] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
+- [x] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high) but ≈ 0 V in standby (the CPU pin table drives TXD1 low in standby: software/specs/projects/serial_driver/research/denon-serial/denon-protocol/standby-and-power.md). Note any other pin at 5 V and keep clear of it.
 
 ## 4. Live test and install
 
-- [ ] TODO: listening test at 9600 baud (find TX), then send `PW?` through 1 kΩ (find RX).
+- [x] Listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
-  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3 or 4. Turn the volume knob, watch for `MV…`.
-- [ ] TODO: permanent cable routing and reassembly.
-- [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
+  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
+- [x] Listening and talking test (2026-12-05, `software/proxmox/serial/l0.sh`): works only after the strap fix below. Results: `software/TEST_RESULTS.md` (Serial).
+- [x] **Solder a bridge across R118** (underside of the main CPU board, next to IC105; never R116): the SET_OPTION strap at the 2308CI value, which turns the serial port on. Read once at mains power-up, so without it the amp is an 888 again after the next unplug. `docs/FINDINGS.md` items 12–15, images `docs/images/r116_r118_set_strap_*.png`.
+  - Done 2026-12-05: R118 0 Ω, R116 not bridged, `l0.sh` control works after a cold start; sets accepted 6.1 s after PWON, as before.
+- [x] Check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2 enabled and its source, Speakers A/B), in case the strap reset them. On-screen menu; case closed is fine. **Confirmed by the user 2026-12-05** (Zone 2 trim found at 0 dB, kept).
+- [x] **Zone 2 channel trim changed.** **Closed 2026-12-05: accepted as is, no curve change** (the user: the kitchen was too quiet before). Zone 2 L/R trim is no longer -2 dB (it was -2 dB when the curves were set: `docs/bench_ir_presets.md`); it is now **0 dB** (user, 2026-12-05), so Zone 2 is 2 dB louder at the same level. Adapt the Zone 2 volume curve to it: `software/config/common.toml` `amp.zones.zone2` `min_db`/`cap_db` (-70 / -19), `zone2_offset_db` (-11.5 in `config/live.toml` and `config/option1.toml`), the tests and specs that use these values, and the L2 check "Zone 2 = main − 11.5 dB" in `software/specs/projects/serial_driver/live_runbook.md`. Alternative: set the trim back to -2 dB at the amp and keep the curves.
+- [x] Permanent wiring: black → pin 5, yellow → pin 3, orange → 1 kΩ → pin 4 (pigtail red), joints soldered and heat-shrunk; the FTDI's red (USB 5 V), brown and green insulated one by one; cable away from the heatsink and mains, tied down, strain relief at the exit; final `./l0.sh query` after closing. **Done 2026-12-05: wired, case closed, `./l0.sh query` works.**
+- [x] Amp back in place, the FTDI USB into `cellar`, then L1 (`software/specs/projects/serial_driver/live_runbook.md`; `install-host.sh --serial-number ABBLF71X`). **L1 passed 2026-12-05** (`software/TEST_RESULTS.md`, Serial L1). Next: L2.
+- [x] Permanent cable routing and reassembly (2026-12-05).
+- [ ] Proxmox USB passthrough and the stereo app on serial: the serial_driver live stage L1–L3 (the app drives the amp itself; no Home Assistant Denon integration needed).
 
 ## Reference
 

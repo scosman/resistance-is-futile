@@ -13,6 +13,7 @@ from stereo.config import (
     SOFTWARE_ROOT,
     ConfigError,
     Secrets,
+    driver_inputs,
     load_config,
     load_environment,
     parse_env_file,
@@ -145,6 +146,53 @@ def test_lirc_settings(option1_data: Data) -> None:
 def test_lirc_table_optional(option1_data: Data) -> None:
     del option1_data["ir"]["lirc"]
     assert validate_config(option1_data, "t").ir.lirc.emitters == "both"
+
+
+def _serial(data: Data) -> Data:
+    data["amp"]["driver"] = "serial"
+    return data
+
+
+def test_serial_section_defaults(option1_data: Data) -> None:
+    serial = validate_config(option1_data, "t").amp.serial
+    assert serial.model_dump() == {
+        "device": "/dev/stereo-serial/denon-serial",
+        "settle_s": 6.5,
+        "reply_timeout_s": 1.0,
+        "min_gap_ms": 50,
+        "retries": 2,
+        "keepalive_s": 30.0,
+        "reopen_s": 2.0,
+        "z2_collect_ms": 300,
+    }
+
+
+def test_serial_driver_without_ir_section(option1_data: Data) -> None:
+    _serial(option1_data).pop("ir")
+    option1_data["amp"]["serial"] = {"device": "fake", "settle_s": 3.0}
+    cfg = validate_config(option1_data, "t")
+    assert cfg.ir is None
+    assert cfg.amp.driver == "serial"
+    assert (cfg.amp.serial.device, cfg.amp.serial.settle_s) == ("fake", 3.0)
+
+
+def test_driver_inputs(option1_data: Data) -> None:
+    ir = validate_config(option1_data, "t").amp
+    serial = validate_config(_serial(option1_data), "t").amp
+    assert {"hdp", "sat", "tape"} <= driver_inputs(ir, ZoneId.MAIN)
+    assert not {"hdp", "sat", "tape"} & driver_inputs(serial, ZoneId.MAIN)
+    assert {"cd", "dvd", "phono"} <= driver_inputs(serial, ZoneId.ZONE2)
+
+
+@pytest.mark.parametrize("name", ["option1.toml", "option2.toml", "live.toml"])
+def test_shipped_configs_validate_under_serial(name: str) -> None:
+    data = _serial(read_config_data(CONFIG_DIR / name))
+    assert validate_config(data, name).amp.driver == "serial"
+
+
+def test_shipped_default_driver_is_serial() -> None:
+    for name in ("option1.toml", "option2.toml", "live.toml"):
+        assert load_config(CONFIG_DIR / name).amp.driver == "serial"
 
 
 # --- include and file errors -----------------------------------------------------------------
@@ -361,6 +409,64 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
     "record input not in zone": (
         lambda d: d["record_player"].update(input="usb", zones=["main", "zone2"]),
         "record_player.input: zone2 has no input 'usb'",
+    ),
+    "unknown driver": (lambda d: d["amp"].update(driver="rs232"), "amp.driver"),
+    "ir section required for ir": (lambda d: d.pop("ir"), 'ir: required with amp.driver = "ir"'),
+    "serial unknown key": (
+        lambda d: d["amp"].update(serial={"baud": 9600}),
+        "amp.serial.baud: Extra inputs are not permitted",
+    ),
+    "serial negative settle": (
+        lambda d: d["amp"].update(serial={"settle_s": -1}),
+        "amp.serial.settle_s",
+    ),
+    "serial zero reply timeout": (
+        lambda d: d["amp"].update(serial={"reply_timeout_s": 0}),
+        "amp.serial.reply_timeout_s",
+    ),
+    "serial gap too long": (
+        lambda d: d["amp"].update(serial={"min_gap_ms": 1001}),
+        "amp.serial.min_gap_ms",
+    ),
+    "serial too many retries": (
+        lambda d: d["amp"].update(serial={"retries": 6}),
+        "amp.serial.retries",
+    ),
+    "serial keepalive too short": (
+        lambda d: d["amp"].update(serial={"keepalive_s": 4}),
+        "amp.serial.keepalive_s",
+    ),
+    "serial zero reopen": (
+        lambda d: d["amp"].update(serial={"reopen_s": 0}),
+        "amp.serial.reopen_s",
+    ),
+    "serial zero z2 collect": (
+        lambda d: d["amp"].update(serial={"z2_collect_ms": 0}),
+        "amp.serial.z2_collect_ms",
+    ),
+    "serial empty device": (
+        lambda d: d["amp"].update(serial={"device": ""}),
+        "amp.serial.device",
+    ),
+    "serial: main step": (
+        lambda d: _serial(_zone("main", step=2, min_db=-68.0, cap_db=-8.0, floor_db=-81.0)(d) or d),
+        "amp.zones.main.step: must be 1 with the serial driver",
+    ),
+    "serial: zone2 step": (
+        lambda d: _serial(_zone("zone2", step=1)(d) or d),
+        "amp.zones.zone2.step: must be 2 with the serial driver",
+    ),
+    "serial: zone2 below its range": (
+        lambda d: _serial(_zone("zone2", min_db=-72.0, floor_db=-72.0)(d) or d),
+        "amp.zones.zone2: min_db and cap_db must be within -70.0..18.0 dB over serial",
+    ),
+    "serial: input with no serial code": (
+        lambda d: _serial(_zone("main", airplay_input="hdp")(d) or d),
+        "amp.zones.main.airplay_input: main has no input 'hdp'",
+    ),
+    "serial: record input with no serial code": (
+        lambda d: _serial(d)["record_player"].update(input="tape"),
+        "record_player.input: main has no input 'tape'",
     ),
     "homebridge url scheme": (
         lambda d: d["homebridge"].update(url="192.168.1.28:8581"),
