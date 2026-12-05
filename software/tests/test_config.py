@@ -157,7 +157,7 @@ def test_serial_section_defaults(option1_data: Data) -> None:
     serial = validate_config(option1_data, "t").amp.serial
     assert serial.model_dump() == {
         "device": "/dev/stereo-serial/denon-serial",
-        "settle_s": 5.5,
+        "settle_s": 6.5,
         "reply_timeout_s": 1.0,
         "min_gap_ms": 50,
         "retries": 2,

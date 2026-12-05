@@ -47,6 +47,7 @@ The overall build: shairport-sync (AirPlay 2) on Proxmox feeding the Denon AVR-8
    - Knob, per 0.5 dB click: `MV435` then `MVMAX 98`.
    - Input change burst: `PSFRONT A`, `SICD`, `MSSTEREO`, `SDAUTO`, `DCAUTO`, `CVFL 50` … `CVSB 50`, `MVMAX 98`, then `MSSTEREO` repeats.
    - `PW?` → `PWON`, `MUOFF`, `Z2MUOFF`, `MUOFF`. `ZM?` → `ZMON`, `MUOFF`. `MV?` → `MV43`, `MVMAX 98`. `SI?` → `SICD`. `Z2?` → `Z2SOURCE`, `Z240`, `Z2OFF` (source, level, power). `MU?` → `MUOFF`.
+   - After `PWON`: queries answered from +0.02 s, sets dropped silently until 6.1 s (`l0.sh wake-set`, 5 runs); a set to the current level is never echoed. `amp.serial.settle_s` = 6.5.
    - The first `settle` run saw only fragments and no `MV?` answers after the wake (`VMAX 98` at +2.4 s, `MSSTEREO` at +4.6 s); it may not have started from a settled state. To re-run. `send` hung now and then on the Mac (Ctrl-C and a retry worked).
 
 ## Corrections along the way

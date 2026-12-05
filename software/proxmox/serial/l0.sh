@@ -13,7 +13,9 @@
 #   ./l0.sh send CMD [SECS]       # send CMD (CR added), print the reply (default 1 s)
 #   ./l0.sh settle                # PWSTANDBY, 5 s, PWON, then MV? every 0.5 s with timings
 #   ./l0.sh wake-set CMD          # PWSTANDBY, 6 s, PWON, then CMD every 0.25 s until the amp
-#                                 # echoes it: when sets are first accepted after a wake
+#                                 # echoes it: when sets are first accepted after a wake. CMD
+#                                 # must differ from the current level (a no-op set is never
+#                                 # echoed); stops after 20 s without an echo
 #
 # The device: $DEV if set, else the one FTDI adapter found (/dev/serial/by-id/usb-FTDI_* or
 # /dev/ttyUSB0 on Linux, /dev/cu.usbserial-* on macOS).
@@ -164,7 +166,7 @@ case "$cmd" in
         ' "$2" <&3
         ;;
     *)
-        sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
         [[ -z "$cmd" || "$cmd" == -h || "$cmd" == --help ]] || exit 2
         ;;
 esac

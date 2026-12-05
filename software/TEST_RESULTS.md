@@ -122,6 +122,6 @@ The serial driver's live stage ([`specs/projects/serial_driver/live_runbook.md`]
 
 Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ctrl-C and a retry worked). The service holds the port open on Linux, so this doesn't apply there.
 
-**Sets after `PWON`:** `MV40` sent ~2 s and ~4.2 s after `PWON` was ignored (no `MV40` echo, display unchanged); at ~5.2, 6.2 and 7.2 s it was applied and echoed. So queries work from +0.2 s but sets need ~5 s; `amp.serial.settle_s` = 5.5. A lost set has no echo, so the driver's retry catches a slow wake.
+**Sets after `PWON`:** measured in one process (`l0.sh wake-set MV40`: `PWON`, then `MV40` every 0.25 s until echoed), five runs: first accepted at 6.09–6.15 s after `PWON`, echo 40 ms after the send. Before that, sets are dropped silently (no echo); queries are answered from +0.02 s, and `MSSTEREO` arrives at ~2.9 s and ~4.7–5.0 s. `amp.serial.settle_s` = 6.5. This matches the ~6 s the amp ignored IR after waking. **A set to the level a zone already has is never echoed** (`wake-set` with the amp already at -40 dB ran until stopped).
 
 Open: the 2Way Remote menu item (leave "Not Used"); the R118 bridge to be soldered.

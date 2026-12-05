@@ -47,7 +47,7 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
    ```bash
    ./l0.sh settle
    ```
-   L0 result: queries answered from +0.2 s, but sets ignored until 4.2–5.2 s; `amp.serial.settle_s` = 5.5.
+   L0 result: queries answered from +0.2 s, but sets ignored until 6.1 s (`./l0.sh wake-set MV40`, 5 runs, 6.09–6.15 s); `amp.serial.settle_s` = 6.5.
 7. Pass = replies, echo behaviour recorded, wake works. Close the case with the cable routed (user's choice, outside this spec).
 
 ## L1: bring-up in the container
@@ -69,7 +69,7 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
    ```
    (user turns the knob, presses Zone 2 on/off on the remote)
 4. Real formats: compare every line seen in L0/L1 with `protocol.parse` (the `stereo serial` tools print how each received line parses; `(not parsed)` marks the lines it ignores); any mismatch → fix the parser and its golden test, commit, re-run.
-5. `runuser -u stereo -- stereo serial test-power` (from standby; it refuses if the amp answers `PWON`): record time to `PWON` and to the first answered `MV?`; the default `amp.serial.settle_s` is 5.5 from L0 (sets ignored until 4.2–5.2 s after `PWON`, queries answered at once); `test-power`'s "settle" is the first answered `MV?`, so it reads ~0.2 s on the real amp until the backlog item lands.
+5. `runuser -u stereo -- stereo serial test-power` (from standby; it refuses if the amp answers `PWON`): record time to `PWON` and to the first answered `MV?`; the default `amp.serial.settle_s` is 6.5 from L0 (sets ignored until 6.1 s after `PWON`, queries answered at once); `test-power`'s "settle" is the first answered `MV?`, so it reads ~0.2 s on the real amp until the backlog item lands.
 6. `runuser -u stereo -- stereo serial test-volume --zone both` (amp on with both zones on, e.g. `stereo serial send Z2ON`; the tool refuses otherwise): jumps -50, -40, -60, -45 dB per zone, holding 2 s after each (`--hold-s`); the user confirms each display value; record latencies.
 7. Unplug/replug the FTDI on the host while `stereo serial listen` runs: expect `link down`, then `link up` within ~2 s of replug, no container restart.
 

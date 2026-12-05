@@ -299,7 +299,7 @@ async def test_test_power_measures_the_settle() -> None:
     assert sent[:2] == ["PW?", "PWON"] and sent[-2:] == ["MV36", "PWSTANDBY"]
     assert set(sent[2:-2]) == {"MV?"} and len(sent[2:-2]) >= 15  # every 250 ms
     assert not rig.model.power
-    assert any(line.startswith("settle: MV? first answered 5.") for line in rig.lines())
+    assert any(line.startswith("settle: MV? first answered 6.") for line in rig.lines())
 
 
 async def test_test_power_needs_standby() -> None:

@@ -45,7 +45,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 ### Zone power and standby
 
-- Zone on: main and Zone 2 independently, from standby or with the other zone on. From standby the driver sends `PWON` first, then waits the settle before any other command (the protocol document asks for 4 s after `PWON`; `amp.serial.settle_s`, default 5.5: on the bench the amp ignored sets until 4.2–5.2 s after `PWON`). With the amp already on, a zone on is immediate.
+- Zone on: main and Zone 2 independently, from standby or with the other zone on. From standby the driver sends `PWON` first, then waits the settle before any other command (the protocol document asks for 4 s after `PWON`; `amp.serial.settle_s`, default 6.5: on the bench the amp ignored sets until 6.1 s after `PWON`). With the amp already on, a zone on is immediate.
 - Zone off: per zone (`ZMOFF`, `Z2OFF`). When the last zone goes off the driver sends `PWSTANDBY` (a zone off alone leaves the chassis on, per field reports on the 2308), unless the amp already reports standby.
 - In standby the amp's transmit line is held low (service manual pin table), so it can hear `PWON` but can't answer until it wakes. Under serial, "no replies while the amp reports standby" is normal, not a link failure: the driver knows the amp is in standby from the last `PWSTANDBY` it saw or sent.
 - Before a zone goes off, the driver sets it to its desired (resume) level, so the next power-on (Power On Level = Last) never starts loud. One command, invisible to the user. This replaces the IR "standby repair".

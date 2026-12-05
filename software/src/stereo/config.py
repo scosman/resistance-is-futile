@@ -117,10 +117,10 @@ class SerialConfig(_Model):
 
     device: NonEmptyStr = "/dev/stereo-serial/denon-serial"
     """The port, or "fake": an in-process model amp (dev, tests)."""
-    settle_s: Annotated[float, Field(ge=0)] = 5.5
-    """Hold after PWON before any other command (protocol rule K). Bench (2026-12-05): the amp
-    answers queries at once but ignores sets until 4.2-5.2 s after PWON; a lost set has no echo,
-    so the retry also catches a slow wake."""
+    settle_s: Annotated[float, Field(ge=0)] = 6.5
+    """Hold after PWON before any other command (protocol rule K). Bench (2026-12-05,
+    `l0.sh wake-set`, 5 runs): the amp answers queries at once but ignores sets until 6.1 s
+    after PWON; a lost set has no echo, so the retry also catches a slow wake."""
     reply_timeout_s: Annotated[float, Field(gt=0)] = 1.0
     """Wait for a reply or echo (the document says within 200 ms)."""
     min_gap_ms: Annotated[int, Field(ge=0, le=1000)] = 50
