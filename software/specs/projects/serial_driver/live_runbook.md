@@ -2,6 +2,16 @@
 
 The live stage of [`implementation_plan.md`](implementation_plan.md). The user runs Claude locally, on their Mac or SSH'd into the Proxmox host `cellar` (L0) and container 120 at 192.168.1.37 (L1 onward); Claude runs the commands, the user watches the amp and says what the display shows. Results go into `../../../TEST_RESULTS.md` under a "Serial" heading as each step finishes.
 
+## Status and handoff (2026-12-05)
+
+For the next session (Claude running locally, SSH to `cellar` and container 120).
+
+- **L0 done** on a Mac at the bench. The amp's serial port works only with the SET_OPTION strap at the 2308CI value: **R118 is now soldered bridged** (`../../../../docs/FINDINGS.md` items 12–16). The FTDI cable (USB serial number `ABBLF71X`) is wired permanently to CX901 (GND → pin 5, adapter RX → pin 3, adapter TX → 1 kΩ → pin 4), the case is closed, and `l0.sh query` works.
+- Measured: queries answered at once after `PWON`, sets ignored until 6.1 s (`amp.serial.settle_s` = 6.5); a set to the current level is never echoed. All real line formats parse (`../../../TEST_RESULTS.md`, Serial).
+- **Still open before L1 (user, at the amp):** the settings check (Power On Level = Last, the AirPlay input, Zone 2 enabled and its source, Speakers A/B), in case the strap reset them. It doesn't block L1.
+- **Next: L1** below, after the user puts the amp back and plugs the FTDI into `cellar`. Use `install-host.sh --serial-number ABBLF71X`. The shipped default stays `amp.driver = "ir"`; L2 switches only `config/live.toml`.
+- Known: `tests/test_doctor.py` has 3 failures in a sandbox with no `runuser`/`stereo` user (pre-existing, environment only). The backlog item on the settle model (`FakeDenon`, `test-power`) is open; until it lands, `test-power`'s "settle" line is the query time (~0.2 s), not the 6.1 s set time.
+
 Safety for every step: levels sent stay at or below -30 dB unless the user asks; never above the zone's cap. Only CX901 ground and pins 3/4 are wired; the FTDI's VCC (red) is never connected. Pin numbers are counted as in `../../../../PLAN.md` (from the top of the p.94 foil drawing), not JST numbers.
 
 ## L0: hardware go/no-go (case open, no project code)
@@ -52,9 +62,9 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
 
 ## L1: bring-up in the container
 
-1. On `cellar` (repo copied as for `--lirc`):
+1. On `cellar` (repo copied as for `--lirc`), with the FTDI plugged in:
    ```bash
-   ./proxmox/serial/host/install-host.sh
+   ./proxmox/serial/host/install-host.sh --serial-number ABBLF71X
    ```
    ```bash
    ./proxmox/serial/lxc/serial-passthrough.sh 120 && pct reboot 120

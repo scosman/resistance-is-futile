@@ -17,7 +17,7 @@ Specs: [`functional_spec.md`](functional_spec.md), [`architecture.md`](architect
 
 Commands and checklists: [`live_runbook.md`](live_runbook.md).
 
-- [x] L0. Hardware go/no-go on the host when the cable arrives (needs no project code, can run before Phase 1–3 finish): meter, listen, queries, set echo, standby and wake, settle. Gate: no replies, or `PWON` can't wake the amp → stop and decide. **Done 2026-12-05**: passed after the SET_OPTION strap fix (R118 bridged, `../../../../docs/FINDINGS.md` items 12–15); results in `../../../TEST_RESULTS.md`.
+- [x] L0. Hardware go/no-go on the host when the cable arrives (needs no project code, can run before Phase 1–3 finish): meter, listen, queries, set echo, standby and wake, settle. Gate: no replies, or `PWON` can't wake the amp → stop and decide. **Done 2026-12-05**: passed after the SET_OPTION strap fix (R118 bridged, `../../../../docs/FINDINGS.md` items 12–15); results in `../../../TEST_RESULTS.md`. R118 bridge soldered, cable wired permanently, case closed; next is L1 (see the runbook's "Status and handoff").
 - [ ] L1. Bring-up in container 120: passthrough, `stereo serial` tools, real formats vs the parser, settle and latency, unplug/replug.
 - [ ] L2. Full app on serial in `config/live.toml`: the runbook checklist.
 - [ ] L3. Switch over: IR transceiver unplugged, docs and backlog updated. Flipping the shipped default waits for the user's approval.

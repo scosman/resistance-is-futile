@@ -42,28 +42,29 @@ A working serial link is useless if the software side doesn't come together, so 
 ## 2. Research (while waiting for parts)
 
 - [x] Re-trace which of CX901 pins 3 and 4 is TX (processor pin 31, TXD1) and which is RX (processor pin 32, RXD1): pin 3 = TX, pin 4 = RX. Path: IC105 pin 31 → JV21, pin 32 → JV20 → series resistors (R162–R165 group) → CX901 pins 3/4. The listening test in stage 4 double-checks it.
-- [ ] Wait for parts.
+- [x] Wait for parts.
 
 ## 3. Case open (amp unplugged)
 
-- [ ] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
-- [ ] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
-- [ ] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
-- [ ] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
-- [ ] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high) but ≈ 0 V in standby (the CPU pin table drives TXD1 low in standby: software/specs/projects/serial_driver/research/denon-serial/denon-protocol/standby-and-power.md). Note any other pin at 5 V and keep clear of it.
+- [x] Unplug and wait several minutes for the power-supply capacitors to discharge. Remove top cover and the right-hand side panel (as seen from the front).
+- [x] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
+- [x] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
+- [x] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
+- [x] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high) but ≈ 0 V in standby (the CPU pin table drives TXD1 low in standby: software/specs/projects/serial_driver/research/denon-serial/denon-protocol/standby-and-power.md). Note any other pin at 5 V and keep clear of it.
 
 ## 4. Live test and install
 
-- [ ] TODO: listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
+- [x] Listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
   - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
 - [x] Listening and talking test (2026-12-05, `software/proxmox/serial/l0.sh`): works only after the strap fix below. Results: `software/TEST_RESULTS.md` (Serial).
 - [x] **Solder a bridge across R118** (underside of the main CPU board, next to IC105; never R116): the SET_OPTION strap at the 2308CI value, which turns the serial port on. Read once at mains power-up, so without it the amp is an 888 again after the next unplug. `docs/FINDINGS.md` items 12–15, images `docs/images/r116_r118_set_strap_*.png`.
   - Done 2026-12-05: R118 0 Ω, R116 not bridged, `l0.sh` control works after a cold start; sets accepted 6.1 s after PWON, as before.
-- [ ] Check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the strap reset them.
-- [ ] Permanent wiring: black → pin 5, yellow → pin 3, orange → 1 kΩ → pin 4 (pigtail red), joints soldered and heat-shrunk; the FTDI's red (USB 5 V), brown and green insulated one by one; cable away from the heatsink and mains, tied down, strain relief at the exit; final `./l0.sh query` after closing. Then the USB into `cellar` and L1 (`live_runbook.md`; `install-host.sh --serial-number ABBLF71X`).
-- [ ] TODO: permanent cable routing and reassembly.
-- [ ] TODO: Proxmox USB passthrough, Home Assistant Denon RS-232 integration (model AVR-2308CI), shairport-sync automations.
+- [ ] **Open:** check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2 enabled and its source, Speakers A/B), in case the strap reset them. On-screen menu; case closed is fine. Deferred by the user on 2026-12-05.
+- [x] Permanent wiring: black → pin 5, yellow → pin 3, orange → 1 kΩ → pin 4 (pigtail red), joints soldered and heat-shrunk; the FTDI's red (USB 5 V), brown and green insulated one by one; cable away from the heatsink and mains, tied down, strain relief at the exit; final `./l0.sh query` after closing. **Done 2026-12-05: wired, case closed, `./l0.sh query` works.**
+- [ ] Next: amp back in place, the FTDI USB into `cellar`, then L1 (`software/specs/projects/serial_driver/live_runbook.md`, "Status and handoff"; `install-host.sh --serial-number ABBLF71X`).
+- [x] Permanent cable routing and reassembly (2026-12-05).
+- [ ] Proxmox USB passthrough and the stereo app on serial: the serial_driver live stage L1–L3 (the app drives the amp itself; no Home Assistant Denon integration needed).
 
 ## Reference
 
