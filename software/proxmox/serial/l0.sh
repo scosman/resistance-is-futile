@@ -12,6 +12,8 @@
 #   ./l0.sh query                 # PW? ZM? MV? SI? Z2? MU?, each with its reply
 #   ./l0.sh send CMD [SECS]       # send CMD (CR added), print the reply (default 1 s)
 #   ./l0.sh settle                # PWSTANDBY, 5 s, PWON, then MV? every 0.5 s with timings
+#   ./l0.sh wake-set CMD          # PWSTANDBY, 6 s, PWON, then CMD every 0.25 s until the amp
+#                                 # echoes it: when sets are first accepted after a wake
 #
 # The device: $DEV if set, else the one FTDI adapter found (/dev/serial/by-id/usb-FTDI_* or
 # /dev/ttyUSB0 on Linux, /dev/cu.usbserial-* on macOS).
@@ -125,8 +127,44 @@ case "$cmd" in
             read_for 0.3
         done
         ;;
+    wake-set)
+        [[ -n "${2:-}" ]] || die "usage: l0.sh wake-set CMD (a level other than the current one, e.g. MV40)"
+        guard_level "$2"
+        open_port
+        # One process for the whole run, so the times are the real gaps on the wire.
+        perl -MTime::HiRes=time,sleep -e '
+            my ($cmd) = @ARGV;
+            open(my $out, ">&=", 3) or die "fd 3: $!"; $out->autoflush(1);
+            my ($t0, $buf, $echo_at, $sent_at) = (time, "");
+            sub stamp { sprintf "%+7.2f s", time - $t0 }
+            sub pump {   # read for $_[0] seconds, print each complete line with its time
+                my $end = time + shift;
+                while ((my $left = $end - time) > 0) {
+                    my $r = ""; vec($r, fileno(STDIN), 1) = 1;
+                    last unless select($r, undef, undef, $left);
+                    last unless sysread(STDIN, my $chunk, 256);
+                    $buf .= $chunk;
+                    while ($buf =~ s/^([^\r]*)\r//) {
+                        print stamp(), "  rx  $1\n";
+                        $echo_at //= time if defined $sent_at && $1 eq $cmd;
+                    }
+                }
+            }
+            sub send_line { print $out "$_[0]\r"; print stamp(), "  tx  $_[0]\n" }
+            send_line("PWSTANDBY"); pump(6);
+            $t0 = time; send_line("PWON");     # times below are from PWON
+            while (!defined $echo_at && time - $t0 < 20) {
+                send_line($cmd); $sent_at = time; pump(0.25);
+            }
+            pump(1);
+            if (defined $echo_at) {
+                printf "first accepted: %s sent %.2f s after PWON, echoed at %.2f s\n",
+                    $cmd, $sent_at - $t0, $echo_at - $t0;
+            } else { print "no echo of $cmd within 20 s of PWON\n" }
+        ' "$2" <&3
+        ;;
     *)
-        sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
         [[ -z "$cmd" || "$cmd" == -h || "$cmd" == --help ]] || exit 2
         ;;
 esac
