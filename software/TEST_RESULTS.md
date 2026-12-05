@@ -124,4 +124,6 @@ Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ct
 
 **Sets after `PWON`:** measured in one process (`l0.sh wake-set MV40`: `PWON`, then `MV40` every 0.25 s until echoed), five runs: first accepted at 6.09–6.15 s after `PWON`, echo 40 ms after the send. Before that, sets are dropped silently (no echo); queries are answered from +0.02 s, and `MSSTEREO` arrives at ~2.9 s and ~4.7–5.0 s. `amp.serial.settle_s` = 6.5. This matches the ~6 s the amp ignored IR after waking. **A set to the level a zone already has is never echoed** (`wake-set` with the amp already at -40 dB ran until stopped).
 
-Open: the 2Way Remote menu item (leave "Not Used"); the R118 bridge to be soldered.
+2Way Remote (Option Setup, visible in 2308CI mode): "Not Used", left as is.
+
+Open: the R118 bridge to be soldered; after it, check the amp settings the stereo relies on (Power On Level = Last, the AirPlay input, Zone 2), in case the 2308CI strap reset them.
