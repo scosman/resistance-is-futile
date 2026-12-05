@@ -1,6 +1,6 @@
 # Denon AVR-888 RS-232 mod: build plan
 
-> **Status (2026-11-29): PARKED for later.** Current direction is the IR proof of concept: `software/specs/projects/ir_poc/`. This RS-232 (CX901) mod plan stays here as the upgrade path if IR's UX isn't good enough. Its hardware findings remain valid.
+> **Status (2026-12-05): done.** The mod is in (R118 bridged, FTDI cable wired to CX901, case closed) and the stereo runs on the serial driver (`software/specs/projects/serial_driver/`). Was parked 2026-11-29 for the IR proof of concept, which stays as the rollback. Stage 0 below is from before the IR work and is not tracked here.
 
 Goal: add serial (Denon RS-232 protocol) control to the AVR-888 by tapping the main processor's serial lines at the unused header CX901, so Home Assistant can set exact volume, power and input. The 888 runs the same firmware as the AVR-2308CI (CPU part 00D GEN 8610) but omits the serial chip and DB-9 port.
 

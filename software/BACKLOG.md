@@ -9,20 +9,22 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] **Separate AirPlay receivers for Kitchen (Zone 2) and Front Room (main)**: Option 2 (`config/option2.toml`). Needs the X-Fi optical out into the Denon's DVD input (with its digital assign) and a live test.
 - [ ] **P2: optical output instead of line out** for the main zone (audio path B: ALSA multi, main on optical). TBD if there is any major benefit.
 - [ ] **Set the Denon to pure analog unless the input is optical:** for the analog AirPlay path (CD), use the amp's Pure Direct / analog bypass mode, so the signal skips its DSP; keep the normal mode for optical.
-- [ ] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping (the parked plan); `AmpDriver` is the seam.
+- [x] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping. **Done 2026-12-05**: the live config runs `amp.driver = "serial"` (`specs/projects/serial_driver/`, `TEST_RESULTS.md` Serial L0–L2). **IR rollback:** set `amp.driver = "ir"` in `config/live.toml`, plug the MCE transceiver back into `cellar`, `pct reboot 120` (its node is captured at container start), `systemctl restart stereo`, `stereo doctor`.
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
 - [ ] **Tune the record player options** (placeholder, not specced; a later phase): e.g. turning the record player off switches the input back to CD. The amp has one main volume, so Record Volume should stay in sync with it even while the record player is off (L2: an HA Fix made Record Volume jump). Rename the HA slider from "Record Volume" to just "Volume" (it's shared). The switch becomes a mode: on = record player (phono, keep the amp on); off = AirPlay (CD, the amp's power follows the AirPlay state).
 - [ ] P3: HA status dashboard (functional spec).
 - [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob).
 - [ ] **Remove the old stereo automations from HomeKit:** all of them (the old Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, see `../../HomekitAutomations.md`); the new service does it all.
 
-## Speed
+## Speed (IR only)
 
-Volume moves at ~4 presses/s (a press is ~154 ms of frames + the 100 ms gap); in Option 1 main and Zone 2 share them, so main moves ~1 dB/s while Zone 2 also moves.
+**Closed 2026-12-05:** the serial driver sets exact levels at once ("almost instant", L2), so these matter only after an IR rollback. Kept for that case.
 
-- [ ] **Main first in Option 1:** step main without alternating with Zone 2 (Zone 2 follows main, so its lag matters less). ~2 dB/s for main.
-- [ ] **Fewer frames per press:** test if the amp takes N, I (~100 ms) instead of N, I, N (~154 ms); ~5 presses/s.
-- [ ] **Preset jump down:** for a large move down while playing, the -40 / -20 dB preset is a drop (allowed), then step the rest. Not for moves up (safety).
+On IR, volume moves at ~4 presses/s (a press is ~154 ms of frames + the 100 ms gap); in Option 1 main and Zone 2 share them, so main moves ~1 dB/s while Zone 2 also moves.
+
+- [x] (IR only, not needed) **Main first in Option 1:** step main without alternating with Zone 2 (Zone 2 follows main, so its lag matters less). ~2 dB/s for main.
+- [x] (IR only, not needed) **Fewer frames per press:** test if the amp takes N, I (~100 ms) instead of N, I, N (~154 ms); ~5 presses/s.
+- [x] (IR only, not needed) **Preset jump down:** for a large move down while playing, the -40 / -20 dB preset is a drop (allowed), then step the rest. Not for moves up (safety).
 
 ## Known issues
 

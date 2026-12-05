@@ -1,6 +1,6 @@
 # stereo
 
-The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over IR (through an MCE USB IR transceiver on the Proxmox host) or, with `amp.driver = "serial"`, over its serial port (an FTDI USB-TTL adapter on the amp's UART header), and the outdoor amp switched by a TP-Link smart plug in Homebridge. Specs: [`specs/projects/ir_poc/`](specs/projects/ir_poc/), [`specs/projects/serial_driver/`](specs/projects/serial_driver/).
+The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over its serial port (an FTDI USB-TTL adapter on the amp's UART header; `amp.driver = "serial"`, live since 2026-12-05) or over IR (an MCE USB IR transceiver on the Proxmox host; the shipped default and the rollback), and the outdoor amp switched by a TP-Link smart plug in Homebridge. Specs: [`specs/projects/ir_poc/`](specs/projects/ir_poc/), [`specs/projects/serial_driver/`](specs/projects/serial_driver/).
 
 | Path | What |
 | --- | --- |
@@ -50,7 +50,7 @@ set -a && . ./.env && set +a && curl -s -H "Authorization: Bearer $HOMEBRIDGE_TO
   | python3 -c 'import json,sys; [print(a["uniqueId"], a.get("serviceName")) for a in json.load(sys.stdin) if any(c.get("type") == "On" for c in a.get("serviceCharacteristics", []))]'
 ```
 
-The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) drives the Denon.
+The USB IR transceiver (`ir.transport = "lirc"`, the shipped default) drives the Denon until the switch to serial (section 5). The live install runs on serial, with the transceiver unplugged.
 
 ### 2. Proxmox host
 
@@ -142,7 +142,7 @@ stereo serial test-volume --zone both                    # jumps -50, -40, -60, 
 
 The tools read `[amp.serial]` whatever `amp.driver` says. They refuse to run while `stereo.service` is active only under `amp.driver = "serial"` (the service holds the port), unless `--force`. Levels are never sent above a zone's cap, and the test patterns stay at or below -30 dB unless `--allow-above`.
 
-To switch, set `amp.driver = "serial"` in the config the service uses (`STEREO_CONFIG`; the shipped default stays `"ir"`), `systemctl restart stereo`, and run `stereo doctor`: under serial it checks the device node, the `stereo` user's access, that the port opens and that the amp answers `PW?` (a warning, not a failure, when it doesn't: in standby the amp can't answer), and skips the IR checks. Back to IR: set `"ir"` again.
+To switch, set `amp.driver = "serial"` in the config the service uses (`STEREO_CONFIG`; the shipped default stays `"ir"`), `systemctl restart stereo`, and run `stereo doctor`: under serial it checks the device node, the `stereo` user's access, that the port opens and that the amp answers `PW?` (a warning, not a failure, when it doesn't; L2 found the amp answers in standby too: [`backlog.md`](specs/projects/serial_driver/backlog.md)), and skips the IR checks. Back to IR: set `"ir"` again.
 
 ## Updates
 
