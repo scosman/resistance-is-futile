@@ -49,9 +49,9 @@ ir_app = typer.Typer(
 app.add_typer(ir_app, name="ir")
 serial_app = typer.Typer(
     no_args_is_help=True,
-    help="Serial bench tools for the Denon's UART (the amp.serial settings, whatever amp.driver says). "
-    'With amp.driver = "serial" the service holds the port, so they refuse to run while '
-    "stereo.service is active (unless --force).",
+    help="Serial bench tools for the Denon's UART (the amp.serial settings, whatever "
+    'amp.driver says). With amp.driver = "serial" the service holds the port, so they refuse '
+    "to run while stereo.service is active (unless --force).",
 )
 app.add_typer(serial_app, name="serial")
 

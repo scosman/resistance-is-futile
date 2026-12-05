@@ -14,7 +14,7 @@ from .rig import FakePlug
 
 CFG = load_config(SOFTWARE_ROOT / "config" / "option1.toml")
 DELAY = CFG.schedule.standby_delay_s
-PLUG = "OUTDOOR_PLUG_UNIQUE_ID"
+PLUG = "091918d409a58c740e4a0658255838d327d09c4bcfa9a8590e4e73ee1994966e"
 
 
 class Outdoor:

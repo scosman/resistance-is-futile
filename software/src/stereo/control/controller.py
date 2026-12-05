@@ -328,12 +328,10 @@ class Controller:
         log.info("HA command", extra={"kind": cmd.kind, "on": cmd.on, "pct": cmd.pct})
         match cmd.kind:
             case "fix_volume":
-                # Only zones with a desired state: Fix anchors, then steps back to it.
-                zones = tuple(
-                    zone
-                    for zone, z in self._amp.zones.items()
-                    if z.on is True and self._amp_ctl.desired(zone) is not None
-                )
+                # Every zone with a desired state, on or off: Fix first re-sends its power code
+                # (a missed on or off is otherwise never corrected), then anchors the zones that
+                # are on and steps back to the desired level.
+                zones = tuple(zone for zone in ZoneId if self._amp_ctl.desired(zone) is not None)
                 if zones:
                     self._request(FixJob(zones))
             case "record_player":

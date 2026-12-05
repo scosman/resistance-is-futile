@@ -89,6 +89,19 @@ X-Fi analog out into the Denon's CD input; one target "New Stereo" drives both z
 - `ir.chunk_presses = 1` (was 4): chunks only helped the ESP32 (one network call per chunk); LIRC writes one press at a time anyway, so the target is re-read after every press and a reversal starts at the next press.
 - Open: "metadata buffer overflow, dropped" warnings (6–8 at a time) at session start and pause, with cover art already off. Events still arrive; cause not found yet.
 
+### Now playing and control from other devices (2026-11-30)
+
+shairport-sync can't pass now-playing info or control to devices other than the sender (unknown part of the AirPlay 2 protocol; [discussion #2181](https://github.com/mikebrady/shairport-sync/discussions/2181), [#2262](https://github.com/mikebrady/shairport-sync/discussions/2262)). In practice that changes nothing here: the old Belkin (certified) gives the same results from the Mac (old macOS).
+
+| Sender | Controller | Result |
+| --- | --- | --- |
+| Mac | the Mac (Control Center) | works |
+| Mac | iPhone (Home app, Control Center, lock screen) | nothing shows (same on the Belkin) |
+| HomePod ("Hey Siri, play X on Stereo") | iPhone | works: art, controls |
+| any | Home app tile | no title, art or state (known, cosmetic) |
+
+The usual flow (Siri on a HomePod, then the iPhone as the remote) works: the iPhone controls the HomePod, which is the sender. Not a blocker.
+
 ## ESP32: out (2026-11-30)
 
 The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lirc"`) is the transmitter. The ESP32 comparison in L2 is dropped; cleanup is in [`BACKLOG.md`](BACKLOG.md).
@@ -99,6 +112,7 @@ The user removed the ESP32 IR blaster: the USB transceiver (`ir.transport = "lir
 - **MacBook onboard audio (card `PCH`, CS8409):** no playback volume or switch controls; on this MacBook the headphone jack is behind a second codec the mainline driver doesn't set up. Not used.
 - Decision: a second USB DAC (`CARD=OUTDOOR`), with shairport-sync software volume.
 - Homebridge at 192.168.1.28:8581: Homebridge 2.0.2, homebridge-config-ui-x 5.23.0; `sessionTimeout` 788400000 s (25 years), not inactivity-based, so one login token lasts. `/api/auth/check` and `/api/accessories/<id>` need the token (401 without).
+- **Plug (2026-11-30):** TP-Link HS103 "Outdoor speakers" (Homebridge "Plug 2", `plug_accessory` `091918d4…966e`; the "Outdoor Speakers" switch is an old dummy). `HomebridgeRest.switch` from the container: off/on, state read back each time, and the user's dashboard followed both. Left off.
 
 ## Serial (L0 on the bench, Mac + FTDI `ABBLF71X`, 2026-12-05)
 

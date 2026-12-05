@@ -14,7 +14,10 @@ from stereo.amp.model import AmpState, ZoneDesired, ZoneId, ZoneState
 
 @dataclass(frozen=True)
 class FixJob:
-    """HA "Fix stereo volume": realign every listed zone that is on with its desired state."""
+    """HA "Fix stereo volume": realign the listed zones (each with a desired state, on or off).
+    IR: re-send each zone's power code (and, if desired on, its input) whatever the believed
+    state, then re-anchor each zone that is on and step back. Serial: re-read the amp, then set
+    input and level again on each zone that is on and desired on."""
 
     zones: tuple[ZoneId, ...]
 

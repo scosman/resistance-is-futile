@@ -14,7 +14,11 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] **Tune the record player options** (placeholder, not specced; a later phase): e.g. turning the record player off switches the input back to CD. The amp has one main volume, so Record Volume should stay in sync with it even while the record player is off (L2: an HA Fix made Record Volume jump). Rename the HA slider from "Record Volume" to just "Volume" (it's shared). The switch becomes a mode: on = record player (phono, keep the amp on); off = AirPlay (CD, the amp's power follows the AirPlay state).
 - [ ] P3: HA status dashboard (functional spec).
 - [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob).
-- [ ] **Remove the old stereo automations from HomeKit:** all of them (the old Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, see `../../HomekitAutomations.md`); the new service does it all.
+- [ ] **Clean up the old stereo system** (nothing of it is needed now; the new service does it all):
+  - Remove the AirPlay watcher Proxmox container.
+  - Remove the old stereo automations from HomeKit (the Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, `../../HomekitAutomations.md`). In this repo, move the legacy stereo parts (e.g. `../../stereo_controller/`, `../../stereo_watcher/`, the stereo automations in `../../HomekitAutomations.md`) into a `deprecated/` folder and update the docs that point to them.
+  - Remove the Homebridge dummy switches (e.g. the old "Outdoor Speakers"; `../../homebridgeConfig.json`), push the config, restart Homebridge.
+  - Remove any legacy stereo switches in HA (there may be none).
 
 ## Speed (IR only)
 
