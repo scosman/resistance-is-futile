@@ -122,4 +122,6 @@ The serial driver's live stage ([`specs/projects/serial_driver/live_runbook.md`]
 
 Mac/`l0.sh` only: back-to-back `l0.sh` calls sometimes hung opening the port (Ctrl-C and a retry worked). The service holds the port open on Linux, so this doesn't apply there.
 
-Open: whether a level set is applied right after `PWON` (the driver waits `settle_s` = 4.0 s; the amp answers queries from +0.2 s); the 2Way Remote menu item (leave "Not Used"); the R118 bridge to be soldered.
+**Sets after `PWON`:** `MV40` sent ~2 s and ~4.2 s after `PWON` was ignored (no `MV40` echo, display unchanged); at ~5.2, 6.2 and 7.2 s it was applied and echoed. So queries work from +0.2 s but sets need ~5 s; `amp.serial.settle_s` = 5.5. A lost set has no echo, so the driver's retry catches a slow wake.
+
+Open: the 2Way Remote menu item (leave "Not Used"); the R118 bridge to be soldered.

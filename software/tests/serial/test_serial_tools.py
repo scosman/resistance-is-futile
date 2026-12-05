@@ -292,7 +292,8 @@ async def test_test_power_measures_the_settle() -> None:
     result = await rig.run(tools.test_power(rig.bench, rig.cfg))
     assert isinstance(result, PowerTest)
     assert result.pwon_s == pytest.approx(0.02)
-    assert result.settle_s is not None and 4.0 <= result.settle_s < 4.0 + 0.35
+    settle = rig.cfg.amp.serial.settle_s
+    assert result.settle_s is not None and settle <= result.settle_s < settle + 0.35
     assert result.set_s == pytest.approx(0.02)
     sent = rig.sent()
     assert sent[:2] == ["PW?", "PWON"] and sent[-2:] == ["MV36", "PWSTANDBY"]
