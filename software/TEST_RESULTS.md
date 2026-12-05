@@ -149,3 +149,16 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 - **`PW?` is answered in standby** after a serial `PWSTANDBY` (twice here). Before the first `PWON` of this session (amp in standby since the bench), a raw `PW?`/`MV?` from root got no reply; that test was a quick shell read and may itself be the reason. L2's mains check will show whether an idle amp answers `PW?` after a real standby.
 
 **L1 passed.**
+
+## Serial (L2, the full app on serial, 2026-12-05)
+
+`config/live.toml` `amp.driver = "serial"` (`c4eee82`); `stereo doctor` clean (IR checks skipped; port checks skipped while the service holds the port).
+
+| Check | Result |
+| --- | --- |
+| Play from standby (amp in standby by the remote) | works: wake, both zones on, CD, levels; first state read 7 s after the session took the zones (`PWON` + 6.5 s settle) |
+| Knob, then phone volume | knob lines logged "changed at the amp"; the next phone volume set main exactly to the curve (AirPlay -17.89 dB → -43.5 dB) |
+| Amp settings (on-screen menu) | confirmed by the user (Power On Level, Zone 2 enabled and source, Speakers A/B) |
+| Record player on (HA), knob | Record Volume slider follows the knob |
+| FTDI unplug ~8 s while playing | link down, "Amp connected" off, link up and on again, no restart. **Defect:** the first `PW?` after link up got no reply, the service took the amp (on) as standby and stopped polling; restart fixed it. Backlog (serial_driver) |
+| `PW?` in standby (remote button) | answered `PWSTANDBY` in 17 ms, 3 of 3: the amp is not silent in standby |
