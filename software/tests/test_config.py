@@ -191,8 +191,10 @@ def test_shipped_configs_validate_under_serial(name: str) -> None:
 
 
 def test_shipped_default_driver_is_ir() -> None:
-    for name in ("option1.toml", "option2.toml", "live.toml"):
+    for name in ("option1.toml", "option2.toml"):
         assert load_config(CONFIG_DIR / name).amp.driver == "ir"
+    # Serial live stage L2: only the live config switches (live_runbook.md).
+    assert load_config(CONFIG_DIR / "live.toml").amp.driver == "serial"
 
 
 # --- include and file errors -----------------------------------------------------------------

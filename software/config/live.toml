@@ -4,6 +4,11 @@
 # outdoor target is back.
 include = "option1.toml"
 
+# Serial driver live stage L2 (specs/projects/serial_driver/live_runbook.md); [amp.serial]
+# defaults: /dev/stereo-serial/denon-serial, settle_s 6.5 (L0).
+[amp]
+driver = "serial"
+
 [[targets]]
 key = "stereo"
 name = "Stereo"
