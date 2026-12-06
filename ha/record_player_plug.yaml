@@ -1,20 +1,16 @@
-# HA automation: the record player's smart plug (IKEA GRILLPLATS, energy monitoring) and the
+# HA automation: the record player's smart plug (IKEA GRILLPLATS, energy monitoring) drives the
 # stereo service's "Record Player" switch. Paste into HA: Settings → Automations → Create →
 # ⋮ → Edit in YAML. The live copy is in HA; keep this file in sync with it.
 #
-# Measured (2026-12-06): turntable off 0 W, on 9.4 W (stopped) / 9.9 W (spinning), 18–21 W
-# peaks at spin-up and spin-down. Spinning vs. stopped is too close to tell apart, so this
-# uses the turntable's power switch: on → it is about to play.
+# The plug stays on; it is used only to monitor power. Measured (2026-12-06): turntable off
+# 0 W, on 9.4 W (stopped) / 9.9 W (spinning), 18–21 W peaks at spin-up and spin-down.
+# Spinning vs. stopped is too close to tell apart, so this uses the turntable's power switch:
+# on → it is about to play (the amp takes ~6 s to start anyway).
 #
 # - Turntable switched on → Record Player on (the amp goes to Phono).
 # - Turntable switched off → Record Player off (the amp goes back to the AirPlay setup).
-# - Record Player on (HA, HomeKit, Siri) → plug on.
-# - Record Player off (switch, 4 h auto-off, 12:30 am, leave home) while the turntable is
-#   still on → plug off, so it doesn't spin all night. The plug stays off: its switch is still
-#   on, so plug on = Record Player on again. Next time, start with the Record Player switch.
-#   If the turntable was already off, the plug stays on, so a start at the turntable works.
 alias: Record player plug
-description: Turntable power ↔ the stereo's Record Player switch (stereo_v2/ha/record_player_plug.yaml)
+description: Turntable power → the stereo's Record Player switch (stereo_v2/ha/record_player_plug.yaml)
 mode: queued
 triggers:
   - trigger: numeric_state
@@ -27,16 +23,6 @@ triggers:
     entity_id: sensor.grillplats_plug_power
     below: 5
     for: "00:00:30"
-  - trigger: state
-    id: record_on
-    entity_id: switch.stereo_record_player
-    from: "off"
-    to: "on"
-  - trigger: state
-    id: record_off
-    entity_id: switch.stereo_record_player
-    from: "on"
-    to: "off"
 actions:
   - choose:
       - conditions:
@@ -58,27 +44,7 @@ actions:
           - condition: state
             entity_id: switch.stereo_record_player
             state: "on"
-          - condition: state
-            entity_id: switch.plug_for_record_player
-            state: "on"
         sequence:
           - action: switch.turn_off
             target:
               entity_id: switch.stereo_record_player
-      - conditions:
-          - condition: trigger
-            id: record_on
-        sequence:
-          - action: switch.turn_on
-            target:
-              entity_id: switch.plug_for_record_player
-      - conditions:
-          - condition: trigger
-            id: record_off
-          - condition: numeric_state
-            entity_id: sensor.grillplats_plug_power
-            above: 5
-        sequence:
-          - action: switch.turn_off
-            target:
-              entity_id: switch.plug_for_record_player
