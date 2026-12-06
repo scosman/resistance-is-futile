@@ -60,22 +60,28 @@ def test_ignore_drops_chosen_commands() -> None:
     assert amp.received == ["MV40", "MV?"]
 
 
-async def test_pwon_wakes_with_a_burst_then_ignores_commands_for_the_settle() -> None:
+async def test_pwon_wakes_with_a_burst_then_ignores_sets_for_the_settle() -> None:
     amp, clock = model(settle_s=4.0, zones=zones((True, "CD", -50.0), (True, "CD", -50.0)))
-    assert amp.feed("PW?") == []  # standby: silent
+    assert amp.feed("PW?") == ["PWSTANDBY"]  # standby: answers PW?
     assert amp.feed("PWON") == ["PWON", "ZMON", "Z2ON", *WAKE_BURST]
     await clock.advance(3.9)
-    assert amp.feed("MV?") == []
+    assert amp.feed("MV?") == ["MV30"]  # queries answered during settle
+    assert amp.feed("MV40") == []  # sets ignored during settle
     await clock.advance(0.1)
-    assert amp.feed("MV?") == ["MV30"]
+    assert amp.feed("MV40") == ["MV40"]  # settle done: sets accepted
     assert amp.feed("PWSTANDBY") == ["PWSTANDBY"]
     assert not amp.on(MAIN) and amp.zones[MAIN].on  # the switch is remembered
 
 
-def test_standby_answers_pw_when_not_silent() -> None:
-    amp, _ = model(standby_silent=False)
-    assert amp.feed("PW?") == ["PWSTANDBY"]
-    assert amp.feed("MV?") == []
+def test_standby_answers_pw() -> None:
+    amp, _ = model()
+    assert amp.feed("PW?") == ["PWSTANDBY"]  # the default: answers PW? in standby
+    assert amp.feed("MV?") == []  # only PW? is answered in standby
+
+
+def test_standby_silent_suppresses_pw_answer() -> None:
+    amp, _ = model(standby_silent=True)
+    assert amp.feed("PW?") == []  # silent: no answer (simulates no mains)
 
 
 def test_changes_at_the_amp_are_emitted() -> None:

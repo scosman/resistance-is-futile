@@ -50,13 +50,13 @@ A working serial link is useless if the software side doesn't come together, so 
 - [x] Find CX901 behind the PWB holder; confirm the label and 10 pins. Note its pin-1 mark so "3, 4, 5 from the bottom" maps to real pin numbers.
 - [x] Check whether the PH plug fits and seats without hassle (probably a vertical top-entry header). Fallback: solder wires to the header pins from the back.
 - [x] Ground: continuity from pin 5 to the chassis. Also confirm pins 3 and 4 do NOT beep to ground (expect a resistor's worth of resistance from pins 3/4 back toward the processor, not a beep).
-- [x] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high) but ≈ 0 V in standby (the CPU pin table drives TXD1 low in standby: software/specs/projects/serial_driver/research/denon-serial/denon-protocol/standby-and-power.md). Note any other pin at 5 V and keep clear of it.
+- [x] Voltages (amp plugged in, black probe on the chassis): DC volts on all 10 pins, in standby and on. Expect pin 7 ≈ 5 V (via R175), pin 5 = 0 V, pin 3 ≈ 5 V when on (UART idles high). (The research expected ≈ 0 V in standby from the CPU pin table; with R118 bridged the amp answers `PW?` in standby, L2: standby is for the power amp circuits, not the CPU.) Note any other pin at 5 V and keep clear of it.
 
 ## 4. Live test and install
 
 - [x] Listening test at 9600 baud on pin 3 (confirm TX), then send `PW?` through 1 kΩ on pin 4 (confirm RX).
   - Hardware: the 5V FTDI adapter, a computer with a serial terminal (`screen /dev/ttyUSB0 9600`), the PH plug or test hooks, multimeter, 1 kΩ resistor.
-  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (TX is held low in standby). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
+  - Listen step uses only two wires: adapter GND → CX901 ground, adapter RX → pin 3. Amp on (the research expected TX held low in standby; with R118 bridged the amp answers in standby, L2). Turn the volume knob, watch for `MV…`. If nothing, try pin 4 before concluding (the drawing could be wrong).
 - [x] Listening and talking test (2026-12-05, `software/proxmox/serial/l0.sh`): works only after the strap fix below. Results: `software/TEST_RESULTS.md` (Serial).
 - [x] **Solder a bridge across R118** (underside of the main CPU board, next to IC105; never R116): the SET_OPTION strap at the 2308CI value, which turns the serial port on. Read once at mains power-up, so without it the amp is an 888 again after the next unplug. `docs/FINDINGS.md` items 12–15, images `docs/images/r116_r118_set_strap_*.png`.
   - Done 2026-12-05: R118 0 Ω, R116 not bridged, `l0.sh` control works after a cold start; sets accepted 6.1 s after PWON, as before.

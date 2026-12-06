@@ -354,24 +354,32 @@ async def query(bench: Bench, cfg: Config) -> AmpState:
     never asked for anything, so it sends only queries)."""
     await bench.open()
     bench.power = None  # as this read finds it
-    ignore = AmpCallbacks(
+    read_done = asyncio.Event()
+
+    def on_connection(up: bool) -> None:
+        if not up:
+            read_done.set()  # absent after the initial read: stop waiting
+
+    callbacks = AmpCallbacks(
         on_change=lambda state: None,
         on_external=lambda zone, z: None,
         on_job_done=lambda job, outcome: None,
-        on_connection=lambda up: None,
+        on_connection=on_connection,
     )
-    amp = SerialAmp(cfg, bench.clock, ignore, bench)
+    amp = SerialAmp(cfg, bench.clock, callbacks, bench)
     task = asyncio.create_task(amp.run())
     idle = asyncio.ensure_future(amp.wait_idle())
+    absent = asyncio.ensure_future(read_done.wait())
     try:
-        first = asyncio.wait([task, idle], return_when=asyncio.FIRST_COMPLETED)
-        read = await within(bench.clock, first, QUERY_TIMEOUT_S)
+        targets = asyncio.wait([task, idle, absent], return_when=asyncio.FIRST_COMPLETED)
+        read = await within(bench.clock, targets, QUERY_TIMEOUT_S)
         if task.done():
             task.result()  # a bug in the amp: raise it
         if not read:
             raise ToolError(f"the read didn't finish within {QUERY_TIMEOUT_S:g} s")
     finally:
         idle.cancel()
+        absent.cancel()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -379,7 +387,7 @@ async def query(bench: Bench, cfg: Config) -> AmpState:
     power = {
         True: "on",
         False: "standby",
-        None: "no reply to PW? (in standby it can't answer; or no power)",
+        None: "no reply to PW? (no power, or a link problem)",
     }[bench.power]
     bench.say(f"amp: {power}")
     for zone, z in amp.state.zones.items():
@@ -471,14 +479,13 @@ class PowerTest:
     pwon_s: float | None
     """`PWON` sent → the amp's `PWON` line."""
     settle_s: float | None
-    """`PWON` sent → the first answer to `MV?` (the real settle)."""
-    set_s: float | None
-    """A level set (to the level it already has) → its confirmation."""
+    """`PWON` sent → the first accepted set (the real settle)."""
 
 
 async def test_power(bench: Bench, cfg: Config) -> PowerTest:
-    """From standby: `PWON`, the time to its line, then `MV?` every 250 ms until the amp
-    answers (the settle), one level set to show sets are accepted, and `PWSTANDBY`."""
+    """From standby: `PWON`, the time to its line, then a level set every 250 ms until the
+    amp accepts it (the real settle: on the bench, queries are answered from ~0.2 s but sets
+    are ignored until ~6.1 s), and `PWSTANDBY`."""
     s = cfg.amp.serial
     await bench.open()
     await bench.ask("PW?", _is_power, s.reply_timeout_s)
@@ -491,36 +498,47 @@ async def test_power(bench: Bench, cfg: Config) -> PowerTest:
     pwon = await bench.ask("PWON", lambda m: m == Power(True), WAKE_TIMEOUT_S)
     pwon_at = bench.last_tx
     if pwon is None:
-        bench.say(f"no PWON line within {WAKE_TIMEOUT_S:g} s; polling MV? anyway")
+        bench.say(f"no PWON line within {WAKE_TIMEOUT_S:g} s")
+        await bench.ask("PWSTANDBY", lambda m: m == Power(False), s.reply_timeout_s)
+        bench.say("back to standby")
+        return PowerTest(None, None)
+    bench.say(f"PWON answered in {pwon.after_s * 1000:.0f} ms")
+    # Read the current level (queries are answered quickly during the settle).
+    answer = await bench.ask("MV?", _of(Volume, MAIN), s.reply_timeout_s)
+    probe = _settle_probe(cfg.amp, answer)
+    settle_s: float | None = None
+    if probe is None:
+        bench.say("no suitable probe level for the settle test")
     else:
-        bench.say(f"PWON answered in {pwon.after_s * 1000:.0f} ms")
-    answer: Reply | None = None
-    while answer is None and bench.clock.monotonic() - pwon_at < SETTLE_LIMIT_S:
-        answer = await bench.ask("MV?", _of(Volume, MAIN), SETTLE_POLL_S)
-    settle_s = set_s = None
-    if answer is None:
-        bench.say(f"no answer to MV? within {SETTLE_LIMIT_S:g} s of PWON")
-    else:
-        settle_s = bench.last_tx + answer.after_s - pwon_at
-        bench.say(
-            f"settle: MV? first answered {settle_s:.2f} s after PWON "
-            f"(amp.serial.settle_s is {s.settle_s:.1f})"
-        )
-        set_s = await _set_unchanged(bench, cfg, answer.msg)
+        probe_level, probe_cmd = probe
+        bench.say(f"settle probe: {level_to_db(probe_level):.1f} dB ({probe_cmd})")
+        reply: Reply | None = None
+        while reply is None and bench.clock.monotonic() - pwon_at < SETTLE_LIMIT_S:
+            reply = await bench.ask(probe_cmd, _of(Volume, MAIN), SETTLE_POLL_S)
+        if reply is None:
+            bench.say(f"set not accepted within {SETTLE_LIMIT_S:g} s of PWON")
+        else:
+            settle_s = bench.last_tx + reply.after_s - pwon_at
+            bench.say(
+                f"settle: first set accepted {settle_s:.2f} s after PWON "
+                f"(amp.serial.settle_s is {s.settle_s:.1f})"
+            )
     await bench.ask("PWSTANDBY", lambda m: m == Power(False), s.reply_timeout_s)
     bench.say("back to standby")
-    return PowerTest(None if pwon is None else pwon.after_s, settle_s, set_s)
+    return PowerTest(None if pwon is None else pwon.after_s, settle_s)
 
 
-async def _set_unchanged(bench: Bench, cfg: Config, current: Message) -> float | None:
-    if not isinstance(current, Volume) or current.level is None:
-        bench.say("main level is ---: no set sent")
+def _settle_probe(amp: AmpConfig, current: Reply | None) -> tuple[Level, str] | None:
+    """A main level 1 dB from the current one, within the cap and SAFE_DB, for the settle
+    probe. None if the current level is unknown or no safe probe exists."""
+    if current is None or not isinstance(current.msg, Volume) or current.msg.level is None:
         return None
-    if current.level > cfg.amp.zones[MAIN].cap_level:
-        bench.say("main is above its cap: no set sent")
-        return None
-    cmd = protocol.encode_level(MAIN, current.level)
-    return await _jump(bench, cfg.amp.serial, MAIN, current.level, cmd)
+    zone = amp.zones[MAIN]
+    safe = min(zone.cap_level, db_to_level(SAFE_DB))
+    for offset in (-2, 2):  # 1 dB below, then above
+        level = current.msg.level + offset
+        if zone.min_level <= level <= safe:
+            return level, protocol.encode_level(MAIN, level)
 
 
 # --- doctor --------------------------------------------------------------------------------

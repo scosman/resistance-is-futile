@@ -161,11 +161,12 @@ class ControllerState:
 
 A zone has at most one owner. It is on while it has an owner, or while its standby repair hasn't finished.
 
-- `active_start` or `resume` for target T: T takes every zone in `T.zones`, **preempting the record player** if it held main (then `record_on = False`, published to HA). Cancels those zones' standby timers. Only a real start preempts the record player, i.e. T was not already playing: shairport-sync also sends a resume after a flush (seek, track skip), and skipping a track on the Zone 2 stream must not switch the record player off. A resume while T plays leaves record-held zones alone.
+- `active_start` or `resume` for target T: T takes every zone in `T.zones` **that is not held by the record player** (the record player wins). Cancels those zones' standby timers. If the record player is on main, main stays on Phono and T drives only Zone 2.
 - `pause` or `active_end` for T (also `process_exited`): T stays owner but is not playing; start the zones' standby timers (`standby_delay_s`).
 - Record switch on: record takes `record_player.zones` (main), preempting any AirPlay owner there. Starts the auto-off timer (`auto_off_h`, measured from `record_since`, which is persisted, so a restart doesn't extend it).
-- Record switch off, or auto-off: record releases its zones. A zone with an active, playing AirPlay target is re-owned by it; otherwise the zone goes straight to standby repair (no 5-minute wait, matching the spec "turn record player off → sets input back, turns off").
-- Release to a standby repair (standby expiry, record off): `last_level[zone]` is first set to the driving target's AirPlay level (its curve of `airplay_db`, Option 1 Zone 2 at the offset) when known, so the repair restores the AirPlay resume level, not a Record Volume slider level. With Power On Level = Last the next AirPlay start comes on at the restored level and only steps after the settle delay, so a louder slider level would play loud for that long. The next record-on then starts at the AirPlay level (the quiet side). A zone with no owner is likewise desired at that AirPlay level whenever it is known, so a Record Volume change while idle or during a repair (the nightly reset, a release repair in progress) is never what a repair restores; it stays in `last_level` as the next record-on level.
+- Record switch off, or auto-off: record releases its zones. A zone with an active, playing AirPlay target is re-owned by it (input switches to CD at once); otherwise the zone is released (standby).
+- One volume: AirPlay volume events update `last_level[main]` even while the record player owns main, so the HA Volume slider always tracks the AirPlay level and the amp volume changes.
+- Release to a standby repair (standby expiry, record off): `last_level[zone]` is first set to the driving target's AirPlay level when known, so the repair restores the AirPlay resume level (Power On Level = Last).
 
 ### Desired state per zone
 
@@ -174,7 +175,7 @@ owner == "airplay:T":   on, input = zone.airplay_input,
                         level = curve(T.airplay_db)            (main, or the only zone)
                               = offset(main level, zone2_offset_db)  (Zone 2 in Option 1)
 owner == "record":      on, input = record_player.input, level = last_level[main]
-                        (Record Volume pct → curve.from_pct → new last_level)
+                        (Volume pct → curve.from_pct → new last_level)
 owner is None:          off (also while a repair is pending: the repair powers the zone
                         on and off itself), input/level = airplay_input / last_level
                         (what the repair restores), playing = False
@@ -194,7 +195,7 @@ Timers use the injected `Clock` (`monotonic()`, `now()`, `call_at()`), so tests 
 
 - `fix_volume` → `FixJob(zones that have a desired state)`, on or off.
 - `record_player(on)` → ownership rules above.
-- `record_volume(pct)` → `last_level[main] = curve.from_pct(pct)`; if main is on (any owner), desired level updates immediately. The slider works whether or not AirPlay is playing. AirPlay's own saved volume is untouched (one-way protocol), so the next AirPlay volume event moves the amp back to the curve of that value.
+- `volume(pct)` → `last_level[main] = curve.from_pct(pct)`; if main is on (any owner), desired level updates immediately. The slider ("Volume") always shows and controls the Denon main level, whether or not AirPlay or the record player is active. AirPlay's own saved volume is untouched (one-way protocol), so the next AirPlay volume event moves the amp back to the curve of that value.
 - `zone2_volume(pct)` (P2): reserved, not implemented in this project.
 
 ### Startup
@@ -216,7 +217,7 @@ MQTT discovery under `homeassistant/`, one device "Stereo", availability `stereo
 |---|---|---|
 | Fix stereo volume | button | cmd `stereo/cmd/fix` |
 | Record Player | switch | cmd `stereo/cmd/record`, state `stereo/record` (retained) |
-| Record Volume | number 0–100, slider | cmd `stereo/cmd/record_volume`, state `stereo/main/pct` (retained) |
+| Volume | number 0–100, slider | cmd `stereo/cmd/record_volume`, state `stereo/main/pct` (retained) |
 | Main volume / Zone 2 volume | sensor (dB) | `stereo/<zone>/db`; attributes `exact`, `lo_db`, `hi_db` |
 | Main / Zone 2 power | binary_sensor | `stereo/<zone>/on` |
 | Main / Zone 2 input | sensor | `stereo/<zone>/input` |
@@ -247,7 +248,7 @@ Each runs in virtual time with the full stack down to `FakeDenonAmp`, and assert
 - Cancel: target changes mid-sequence → direction reverses at the next chunk.
 - Pause 5 min → repair (both anchor methods; preset and no-preset fake amps) → airplay input → off; resume at 4 min → nothing sent.
 - Option 1: both zones on together; Zone 2 follows main with the offset; standby repairs both.
-- Record player: on from standby; Record Volume moves main; off → input back, repair, off; auto-off after 4 h (virtual); AirPlay start preempts → input switches, switch state publishes off.
+- Record player: on from standby; Volume slider moves main; off → input back to CD, repair, off; auto-off after 4 h (virtual); AirPlay start keeps record player on (main stays on Phono, Zone 2 goes to AirPlay); AirPlay volume updates main's level under the record player.
 - Volume change while playing with a partly known range (e.g. after a failed chunk) → steps from `hi`, no anchor; the same while silent → anchor then back; a fully unknown range while playing → the -40 dB preset (floor anchor for a floor-method zone) then the target.
 - Fix while playing: power and input resent, then preset as a drop then back; below every preset → floor anchor then back; floor method → floor anchor then back.
 - Fix after a missed ZONE ON (amp in standby, believed on): ON resent, settle waited, input resent, anchored, back at the desired level. Fix on zones desired off resends ZONE OFF only.

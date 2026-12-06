@@ -1,5 +1,5 @@
 # Denon AVR-888 IR codes as raw timings (microseconds, pulse first and last).
-# Converted with irtx.codes.frame_from_pronto from the Pronto codes in esphome/stereo-ir.yaml,
+# Converted with irtx.codes.frame_from_pronto from the Pronto codes in esphome/deprecated-stereo-ir.yaml,
 # which are verified working through the ESPHome IR blaster. The Pronto lead-out space is dropped:
 # silence between frames is the sequence gap.
 # power_on / power_off are the ESPHome DenonOnOffIrBlaster switch's turn_on / turn_off codes.

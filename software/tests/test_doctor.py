@@ -311,7 +311,7 @@ async def test_serial_open_error(
 async def test_serial_no_reply_warns(option1_data: dict[str, Any]) -> None:
     results = await serial_checks(serial_cfg(option1_data), serial_runner(), reply(None))
     assert results["amp answers PW?"].status == "warn"
-    assert "standby" in results["amp answers PW?"].detail
+    assert "no power" in results["amp answers PW?"].detail
     serial = [results[name] for name, _, _ in serial_detail(results)]
     assert doctor.report(serial)[1]  # a warning doesn't fail the doctor
 

@@ -107,7 +107,8 @@ async def test_restart_in_standby_pushes_nothing(make_stack: Callable[..., Stack
     assert stack.amp_rig.sent() == ["PW?"]
     assert stack.amp_rig.amp.desired(MAIN) is None
     await stack.amp_rig.advance(stack.cfg.schedule.standby_delay_s + 1)
-    assert stack.amp_rig.sent() == ["PW?"]
+    # Only PW? queries (the initial read + keepalives in standby): nothing else pushed.
+    assert all(cmd == "PW?" for cmd in stack.amp_rig.sent())
 
 
 async def test_restart_with_the_record_player_on_adopts_the_knob_into_the_held_zone(
@@ -132,10 +133,10 @@ async def test_restart_with_the_record_player_on_adopts_the_knob_into_the_held_z
         dbl(-45.0),
     )
     curve = VolumeCurve.for_zone(stack.cfg.amp.zones[MAIN])
-    assert stack.controller.status.record_volume_pct == curve.to_pct(dbl(-45.0))
+    assert stack.controller.status.volume_pct == curve.to_pct(dbl(-45.0))
 
-    # The Record Volume slider takes the zone: now phono is sent.
-    await stack.post(HaCommand("record_volume", pct=curve.to_pct(dbl(-45.0))))
+    # The Volume slider takes the zone: now phono is sent.
+    await stack.post(HaCommand("volume", pct=curve.to_pct(dbl(-45.0))))
     assert amp.sets_since(mark) == ["SIPHONO"]
 
     # Record player off: resume level (no AirPlay volume known: the level target), off, standby.
@@ -151,7 +152,7 @@ async def test_adopting_into_a_held_zone_with_nothing_pushed_only_moves_the_leve
     stack.controller.on_amp_external(MAIN, ZoneState(True, "cd", LevelRange.at(dbl(-40.0))))
     assert stack.amp_rig.amp.desired(MAIN) is None
     curve = VolumeCurve.for_zone(stack.cfg.amp.zones[MAIN])
-    assert stack.controller.status.record_volume_pct == curve.to_pct(dbl(-40.0))
+    assert stack.controller.status.volume_pct == curve.to_pct(dbl(-40.0))
 
 
 async def test_airplay_session_over_serial(make_stack: Callable[..., Stack]) -> None:
@@ -179,7 +180,7 @@ async def test_airplay_session_over_serial(make_stack: Callable[..., Stack]) -> 
     amp.model.knob(MAIN, dbl(-30.0))
     await stack.settle()
     assert amp.sent_since(mark) == []
-    assert stack.controller.status.record_volume_pct == main_curve.to_pct(dbl(-30.0))
+    assert stack.controller.status.volume_pct == main_curve.to_pct(dbl(-30.0))
     assert amp.model.zones[ZONE2].level == zone2_level
 
 

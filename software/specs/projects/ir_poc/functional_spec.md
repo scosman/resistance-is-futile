@@ -13,7 +13,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - Amp turns on when music starts and goes to standby only after 5+ minutes paused/stopped.
 - Recovers from reboots (Proxmox, containers, MQTT, Home Assistant, the ESP32, the amp losing power) with no manual fixes.
 - Volume safety: never above a configured cap, including "set volume to 100".
-- Record player: a Home Assistant "Record Player" switch turns the amp on and switches to Phono; a "Record Volume" slider controls the main zone volume while AirPlay isn't playing. AirPlay is used 99.9% of the time, so AirPlay start stays the fast path.
+- Record player: a Home Assistant "Record Player" switch turns the amp on and switches to Phono (the record player wins over AirPlay; AirPlay plays on Zone 2 while it is on). A "Volume" slider controls the Denon main level at all times (same scale as AirPlay). Auto-off after 4 h.
 
 ## Hardware context
 
@@ -32,7 +32,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 4. **Amp driver interface**: power, zone on/off, input, set exact volume, step, preset. IR implementation now; RS-232 implementation later with no other changes.
 5. **Zone controller / policy service (Python)**: maps AirPlay targets to zones, owns tracked state, decides what to send. Behaviour below.
 6. **Outdoor controller**: turns the smart plug on/off from the outdoor receiver's activity (via Homebridge).
-7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Record Volume" slider, tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
+7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Volume" slider (the Denon main level, 0–100 %; entity `stereo_record_volume`), tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
 8. **CLI tools**: IR timing test, send-any-named-code test (see Tools).
 
 ## Install and maintenance
@@ -70,8 +70,8 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - **Standby with repair**: after the standby delay with no activity, while silent: anchor (per zone config), step back to the last volume (so the next session resumes at the same level and state is exact), select the AirPlay input, then power the zone(s) off. Resuming playback within the delay cancels standby.
 - **Fix stereo volume (HA button)**: re-sends each zone's power state (and input, if on), then re-anchors as above; realigns tracked state with the amp, including after a missed power on/off.
 - **Nightly reset**: at the configured time (default 04:00), if nothing is playing and the record player is off: power on, repair as in standby (anchor, step back, AirPlay input), power off. Catches drift and recovers state after an amp power loss. Skipped and retried next night if anything is active.
-- **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level (no change unless repair is needed). Volume then follows the Record Volume slider. Off → select the AirPlay input; if no AirPlay target is playing on that zone, run standby repair and power off. While on, the record player has no activity signal, so normal standby doesn't apply; instead it auto-offs (as if switched off) after a configured time, default 4 h.
-- **Record Volume slider (HA)**: controls the main zone and shares its tracked state (same curve and cap as AirPlay, shown on the same scale). Works whether or not AirPlay is playing. If AirPlay starts while the record player is on, the AirPlay start wins: switch to the AirPlay input, the Record Player switch turns off, and AirPlay volume takes over. AirPlay's own saved volume is not changed by the slider (AirPlay is one-way).
+- **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level. The record player wins over AirPlay: an AirPlay start while the record player is on keeps main on Phono (the AirPlay target still drives Zone 2 as usual). Off → select the AirPlay input (CD) at once; if the AirPlay target is playing, main returns to AirPlay, otherwise release (standby). While on, the record player has no activity signal, so normal standby doesn't apply; instead it auto-offs (as if switched off) after a configured time, default 4 h.
+- **Volume slider (HA)**: one volume for the system (display name "Volume", entity `stereo_record_volume`). Always shows and controls the Denon main level (same curve and cap as AirPlay, shown on the same 0–100 % scale), whether or not AirPlay or the record player is active. AirPlay volume events update it; a knob turn on the amp updates it. AirPlay's own saved volume is not changed by the slider (AirPlay is one-way). P3 (not feasible): two-way volume to AirPlay (a knob turn moving the phone's AirPlay slider).
 - **Outdoor**: smart plug on at active start, off after the standby delay; volume handled in software by the receiver.
 - **Recovery**: tracked state persisted to disk. On service restart, state is trusted if the amp hasn't been power-cycled; otherwise re-anchor before the next volume change. Restarts of shairport-sync, MQTT, HA or the ESP32 never cause a volume jump or an above-cap level. Retained MQTT state is not re-run as events.
 - **Safety**: no code path sets the volume above the cap; malformed or missing volume never results in a high level.
@@ -93,7 +93,7 @@ Done: [research/architecture-unknowns/summary.md](research/architecture-unknowns
 
 ## Bench test (prerequisite, before implementation)
 
-Which volume preset codes the 888 accepts (main and Zone 2), how they interact with Volume Limit, Zone 2 step size, and whether stepping below the minimum lands on a known floor. Run with test buttons added to the existing blaster firmware (`esphome/stereo-ir.yaml`); procedure and results in `stereo_v2/docs/bench_ir_presets.md`. Result sets the anchor method per zone. **Done 2026-11-29:** -20/-40 dB presets work in both zones (both use `preset`); Zone 2 steps 1 dB; zone ON/OFF codes behave as the design assumes; settle ~6 s. Results in `stereo_v2/docs/bench_ir_presets.md`.
+Which volume preset codes the 888 accepts (main and Zone 2), how they interact with Volume Limit, Zone 2 step size, and whether stepping below the minimum lands on a known floor. Run with test buttons added to the existing blaster firmware (`esphome/deprecated-stereo-ir.yaml`); procedure and results in `stereo_v2/docs/bench_ir_presets.md`. Result sets the anchor method per zone. **Done 2026-11-29:** -20/-40 dB presets work in both zones (both use `preset`); Zone 2 steps 1 dB; zone ON/OFF codes behave as the design assumes; settle ~6 s. Results in `stereo_v2/docs/bench_ir_presets.md`.
 
 ## Manual validation (late phase, non-blocking)
 

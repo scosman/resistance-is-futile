@@ -95,9 +95,11 @@ async def test_send_prints_the_replies() -> None:
 
 
 async def test_send_unparsed_lines_and_silence() -> None:
-    rig = ToolRig(power=False, standby_silent=True)
+    rig = ToolRig(power=False)
+    rig.model.mains_on = False  # no mains: no reply to PW?
     await rig.run(tools.send(rig.bench, rig.cfg, "PW?", 300))
     assert rig.lines()[-1] == "no reply within 300 ms"
+    rig.model.mains_on = True
     await rig.run(tools.send(rig.bench, rig.cfg, "PWON", 300))
     assert "rx  PSFRONT A  (not parsed)" in rig.lines()
 
@@ -150,11 +152,22 @@ async def test_query_reads_the_state_and_sends_only_queries() -> None:
 async def test_query_in_standby() -> None:
     rig = ToolRig(power=False)
     await rig.run(tools.query(rig.bench, rig.cfg))
-    assert rig.sent() == ["PW?"]
+    assert rig.sent() == ["PW?"]  # amp answers PWSTANDBY
     assert rig.lines()[-3:] == [
-        "amp: no reply to PW? (in standby it can't answer; or no power)",
+        "amp: standby",
         "main: off, input unknown, level unknown",
         "zone2: off, input unknown, level unknown",
+    ]
+
+
+async def test_query_with_no_power() -> None:
+    rig = ToolRig(power=False)
+    rig.model.mains_on = False
+    await rig.run(tools.query(rig.bench, rig.cfg))
+    assert rig.lines()[-3:] == [
+        "amp: no reply to PW? (no power, or a link problem)",
+        "main: unknown, input unknown, level unknown",
+        "zone2: unknown, input unknown, level unknown",
     ]
 
 
@@ -294,12 +307,15 @@ async def test_test_power_measures_the_settle() -> None:
     assert result.pwon_s == pytest.approx(0.02)
     settle = rig.cfg.amp.serial.settle_s
     assert result.settle_s is not None and settle <= result.settle_s < settle + 0.35
-    assert result.set_s == pytest.approx(0.02)
     sent = rig.sent()
-    assert sent[:2] == ["PW?", "PWON"] and sent[-2:] == ["MV36", "PWSTANDBY"]
-    assert set(sent[2:-2]) == {"MV?"} and len(sent[2:-2]) >= 15  # every 250 ms
+    assert sent[:2] == ["PW?", "PWON"]
+    # MV? once (answered quickly during settle), then MV35 (probe: 1 dB below -44.0)
+    # repeated until accepted, then PWSTANDBY.
+    assert "MV?" in sent and "MV35" in sent and sent[-1] == "PWSTANDBY"
+    probe_count = sum(1 for cmd in sent if cmd == "MV35")
+    assert probe_count >= 15  # every 250 ms through the settle
     assert not rig.model.power
-    assert any(line.startswith("settle: MV? first answered 6.") for line in rig.lines())
+    assert any("settle: first set accepted 6." in line for line in rig.lines())
 
 
 async def test_test_power_needs_standby() -> None:
@@ -313,8 +329,8 @@ async def test_test_power_without_a_wake() -> None:
     rig = ToolRig(power=False)
     rig.model.mains(False)
     result = await rig.run(tools.test_power(rig.bench, rig.cfg))
-    assert result == PowerTest(None, None, None)
-    assert "no PWON line within 10 s; polling MV? anyway" in rig.lines()
+    assert result == PowerTest(None, None)
+    assert "no PWON line within 10 s" in rig.lines()
     assert rig.sent()[-1] == "PWSTANDBY"
 
 
@@ -328,7 +344,7 @@ async def test_probe_power_on_a_pty(tmp_path: Path) -> None:
     try:
         assert await tools.probe_power(s) == "PWON"
         pty.model.power = False
-        assert await tools.probe_power(s) is None  # silent in standby
+        assert await tools.probe_power(s) == "PWSTANDBY"  # answers PW? in standby
     finally:
         pty.close()
     with pytest.raises(FileNotFoundError):

@@ -83,7 +83,7 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
             "number",
             "record_volume",
             {
-                "name": "Record Volume",
+                "name": "Volume",
                 "command_topic": CMD_RECORD_VOLUME,
                 "state_topic": RECORD_VOLUME_TOPIC,
                 "min": 0,
@@ -174,7 +174,7 @@ def state_payloads(
     if status is None:
         return states
     states[RECORD_TOPIC] = _on_off(status.record_on)
-    states[RECORD_VOLUME_TOPIC] = f"{status.record_volume_pct:.1f}"
+    states[RECORD_VOLUME_TOPIC] = f"{status.volume_pct:.1f}"
     for zone, z in status.amp.zones.items():
         states[zone_db_topic(zone)] = _level_json(z)
         states[zone_on_topic(zone)] = UNKNOWN if z.on is None else _on_off(z.on)
@@ -212,7 +212,7 @@ def parse_command(message: MqttMessage) -> HaCommand | None:
             except ValueError:
                 pct = math.nan
             if math.isfinite(pct) and 0 <= pct <= 100:
-                return HaCommand("record_volume", pct=pct)
+                return HaCommand("volume", pct=pct)
     log.warning("bad HA command dropped", extra={"topic": message.topic, "payload": payload[:40]})
     return None
 

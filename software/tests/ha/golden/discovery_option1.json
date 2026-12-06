@@ -117,7 +117,7 @@
   "max": 100,
   "min": 0,
   "mode": "slider",
-  "name": "Record Volume",
+  "name": "Volume",
   "payload_available": "online",
   "payload_not_available": "offline",
   "state_topic": "stereo/main/pct",

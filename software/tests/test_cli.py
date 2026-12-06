@@ -239,7 +239,7 @@ def test_serial_send_on_the_fake(serial_toml: Path) -> None:
 def test_serial_query_on_the_fake_in_standby(serial_toml: Path) -> None:
     result = runner.invoke(cli.app, ["serial", "query", "--config", str(serial_toml)])
     assert result.exit_code == 0, result.output
-    assert "amp: no reply to PW?" in result.output
+    assert "amp: standby" in result.output  # the fake answers PW? in standby
     assert "main: off, input unknown, level unknown" in result.output
     assert "fake amp: standby" in result.output
 

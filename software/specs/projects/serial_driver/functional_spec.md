@@ -31,7 +31,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 ### Startup
 
 - Open the port and read the amp's full state: power, main zone on/off, main level, main input, Zone 2 on/off, Zone 2 level, Zone 2 input.
-- No reply to `PW?` at startup means standby (it can't answer then) or no power; either way the driver treats the amp as in standby with zone levels and inputs unknown, and reads them after the next wake. The link counts as connected while the port is open; "Amp connected" goes off only when a wake gets no reply (below).
+- The amp answers `PW?` in standby with `PWSTANDBY` (measured live with the R118 strap). No reply at startup means no power or a link problem; the driver marks the amp absent and polls until it answers. `PWSTANDBY` → connected, standby with zone levels and inputs unknown, read after the next wake.
 - Nothing is sent until the Controller asks (same as today: zones are held until something takes or releases them). Because the state is read, the slow "state unknown" path is gone: a held zone always starts with desired = what the amp reports.
 - Saved amp state from `.state/` is ignored under serial (the amp is the source of truth). Policy state (last levels, AirPlay volumes, record player) still restores.
 
@@ -47,7 +47,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - Zone on: main and Zone 2 independently, from standby or with the other zone on. From standby the driver sends `PWON` first, then waits the settle before any other command (the protocol document asks for 4 s after `PWON`; `amp.serial.settle_s`, default 6.5: on the bench the amp ignored sets until 6.1 s after `PWON`). With the amp already on, a zone on is immediate.
 - Zone off: per zone (`ZMOFF`, `Z2OFF`). When the last zone goes off the driver sends `PWSTANDBY` (a zone off alone leaves the chassis on, per field reports on the 2308), unless the amp already reports standby.
-- In standby the amp's transmit line is held low (service manual pin table), so it can hear `PWON` but can't answer until it wakes. Under serial, "no replies while the amp reports standby" is normal, not a link failure: the driver knows the amp is in standby from the last `PWSTANDBY` it saw or sent.
+- The amp answers `PW?` in standby with `PWSTANDBY`, so the driver can poll it in standby (a keepalive `PW?`). No reply to `PW?` in standby means the amp lost power (mains off, cable issue), not that it's in standby.
 - Before a zone goes off, the driver sets it to its desired (resume) level, so the next power-on (Power On Level = Last) never starts loud. One command, invisible to the user. This replaces the IR "standby repair".
 
 ### Inputs
@@ -58,7 +58,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - The amp's reports (its own messages when something changes, or polling where it doesn't report; see the architecture) update the state: level, zone power, input.
 - The driver never re-sends to undo a change made at the amp. It only sends when the Controller's desired state changes, plus the resync cases below.
-- The Controller adopts an external level change into its level target for that zone, clamped to the curve (at most 100%, i.e. `cap_db`; at least 0%), so the HA Record Volume slider shows it and it is saved. Adopting never sends anything: an amp above the cap stays where the knob put it. The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
+- The Controller adopts an external level change into its level target for that zone, clamped to the curve (at most 100%, i.e. `cap_db`; at least 0%), so the HA Volume slider shows it and it is saved. Adopting never sends anything: an amp above the cap stays where the knob put it. The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
 - In Option 1, a knob change on main doesn't move Zone 2 (Zone 2 follows on the next AirPlay change).
 - A zone switched off at the amp stays off until the Controller next turns it on (e.g. the next play after it went to standby). A zone switched on at the amp is left alone (as today).
 

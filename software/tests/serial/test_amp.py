@@ -53,11 +53,11 @@ async def test_startup_reads_state_sends_nothing_else(make_rig: Callable[..., Se
     assert rig.sent() == READ  # nothing until the Controller asks (and no keepalive yet)
 
 
-async def test_startup_in_standby_no_reply_is_standby_and_connected(
+async def test_startup_in_standby_reads_standby_and_connected(
     make_rig: Callable[..., SerialRig],
 ) -> None:
     rig = await started(make_rig)
-    assert rig.sent() == ["PW?"]
+    assert rig.sent() == ["PW?"]  # amp answers PWSTANDBY
     assert rig.reported(MAIN) == (False, None, None)
     assert rig.reported(ZONE2) == (False, None, None)
     assert rig.amp.state.standby
@@ -365,7 +365,7 @@ async def test_amp_mains_off_marks_unknown_and_wakes_it_when_power_returns(
 async def test_amp_not_answering_with_nothing_wanted_polls_pw(
     make_rig: Callable[..., SerialRig],
 ) -> None:
-    rig = await started(make_rig, power=True, standby_silent=False)  # held: nothing asked
+    rig = await started(make_rig, power=True)  # held: nothing asked
     rig.model.mains(False)
     await rig.advance(rig.cfg.amp.serial.keepalive_s + 2)
     assert rig.connections == [True, False]
@@ -569,3 +569,80 @@ async def test_a_line_during_the_pacing_is_not_the_reply(
     assert [(zone, z.level.lo) for zone, z in rig.externals] == [(ZONE2, dbl(-30.0))]
     assert rig.sent()[-1] == "Z240"
     assert rig.model.zones[ZONE2].level == dbl(-40.0)
+
+
+# --- replug defect (backlog item 1) -------------------------------------------------------
+
+
+async def test_replug_with_first_pw_lost_recovers(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    """After a replug the first PW? can be lost (a partial line from the plug). The retry
+    brings the state back without an extended outage."""
+    rig = await amp_on(make_rig)
+    rig.link.unplug()
+    await rig.advance(1)
+    assert rig.connections == [True, False]
+    # Replug: the first command after link up is lost.
+    first_after = True
+
+    def lose_first(cmd: str) -> bool:
+        nonlocal first_after
+        if first_after:
+            first_after = False
+            return True
+        return False
+
+    rig.model.ignore = lose_first
+    mark = rig.mark()
+    rig.link.replug()
+    await rig.settle()
+    assert rig.connections[-1] is True
+    assert rig.amp.connected
+    assert rig.reported(MAIN) == (True, "cd", dbl(-60.0))
+    # Two PW? sent: the first lost, the retry answered.
+    pw_sent = [cmd for cmd in rig.sent_since(mark) if cmd == "PW?"]
+    assert len(pw_sent) == 2
+
+
+# --- standby keepalive (backlog item 2) ----------------------------------------------------
+
+
+async def test_standby_keepalive_detects_power_loss(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    """In standby the keepalive PW? runs; a lost reply marks the amp absent."""
+    rig = await started(make_rig)  # starts in standby, PW? → PWSTANDBY
+    assert rig.amp.connected and rig.amp.state.standby
+    keepalive_s = rig.cfg.amp.serial.keepalive_s
+    # Keepalive in standby: PW? answered with PWSTANDBY.
+    mark = rig.mark()
+    await rig.advance(keepalive_s + 1)
+    assert "PW?" in rig.sent_since(mark)
+    assert rig.amp.connected
+    # Mains off: the next keepalive PW? gets no reply → absent.
+    rig.model.mains(False)
+    await rig.advance(keepalive_s + 2)
+    assert not rig.amp.connected
+
+
+async def test_startup_with_no_power_polls_then_recovers(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    """No reply at startup marks the amp absent (not standby). When power returns and the
+    amp answers, the connection comes back."""
+    rig = make_rig()
+    rig.model.mains_on = False
+    await rig.start()
+    await rig.advance(2)  # initial read: PW? x2 (retry), both no reply -> absent
+    assert not rig.amp.connected
+    assert rig.reported(MAIN) == (None, None, None)
+    # Absent poll runs PW? every 5 s.
+    mark = rig.mark()
+    await rig.advance(ABSENT_POLL_S + 1)
+    assert "PW?" in rig.sent_since(mark)
+    # Mains returns: the absent poll's PW? gets PWSTANDBY → connected, standby.
+    rig.model.mains_on = True
+    await rig.settle()
+    assert rig.amp.connected
+    assert rig.amp.state.standby

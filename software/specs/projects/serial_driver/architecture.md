@@ -90,7 +90,7 @@ Unchanged format. Under serial, `make_amp` ignores `saved.zones` (the amp is rea
   2. Path exists and is a character device with major 188 → else `fail` ("plug in the FTDI adapter; see README").
   3. Readable and writable by the `stereo` user (`runuser -u stereo -- test -r … -a -w …`, as the outputs check runs) → else `fail` (dialout group / node owner).
   4. Opens with serialx (exclusive) → `fail` with the error (e.g. busy: `stereo.service` holds it, so skip this and 5 with `"service running"` when the unit is active).
-  5. `PW?` with `reply_timeout_s`: `PWON`/`PWSTANDBY` → `ok` with the answer; no reply → `warn` ("no reply: amp in standby (can't answer), unplugged, or TX/RX swapped").
+  5. `PW?` with `reply_timeout_s`: `PWON`/`PWSTANDBY` → `ok` with the answer; no reply → `warn` ("no reply: no power, unplugged, or TX/RX swapped").
 - `stereo doctor` stops checking LIRC/ESP32 under serial.
 
 ## Deploy
@@ -112,7 +112,7 @@ All per [`research/denon-serial/lxc-serial-passthrough/proposed-serial-steps.md`
 | Failure | Where | Handling |
 | --- | --- | --- |
 | Port missing / unplugged / open error | `DenonLink` | `connected = False` (→ `on_connection(False)`), fail pending waits with `LinkDown`, reopen every `reopen_s`; on reopen `SerialAmp` re-reads the state. Any `OSError` on open counts (`FileNotFoundError`; `ENXIO` from the persistent container node with no adapter behind it; `EACCES`; `EBUSY`). |
-| Amp silent while it should answer | `SerialAmp` | No line after a `PWON` + settle, or a query unanswered while the amp is on → state unknown, `on_connection(False)`; `PW?` every 5 s until a reply, then full read. Silence while the amp is in standby is normal (TX held low). |
+| Amp silent while it should answer | `SerialAmp` | No line after a `PWON` + settle, or a query unanswered while the amp is on or in standby → state unknown, `on_connection(False)`; `PW?` every 5 s until a reply, then full read. The amp answers `PW?` in standby, so silence means no power or a link problem. |
 | Set not confirmed | `SerialAmp` | Query once (`MV?`/`Z2?`), retry the absolute set up to `retries`, then log a warning and treat it as done (state shows the amp's truth; Fix retries). |
 | Unknown or garbage line | `protocol.parse` | `Unknown(raw)`, logged at debug, ignored. NUL bytes and LF stripped. |
 | Level above cap requested | `SerialAmp` | `SafetyError` (fail-stop, like `IrAmpDriver`). |

@@ -136,7 +136,7 @@ Tests also use `FakeDenonAmp` for the CLI tools (`--transport fake`), so `stereo
 
 ## Firmware
 
-`esphome/stereo-ir.yaml` gets one action, plus `non_blocking: false` on the existing transmitter. Everything else (legacy switches, bench buttons) stays until the Final decisions phase, when both are removed and the device holds no codes.
+`esphome/deprecated-stereo-ir.yaml` gets one action, plus `non_blocking: false` on the existing transmitter. Everything else (legacy switches, bench buttons) stays until the Final decisions phase, when both are removed and the device holds no codes.
 
 ```yaml
 api:
@@ -177,7 +177,7 @@ Every tool takes `--transport esphome|lirc|fake` (default `ir.transport`); with 
 
 ## Tests
 
-- Golden: decode each Pronto capture in `stereo-ir.yaml` (copied to `tests/fixtures/stereo_ir_pronto.yaml`) → expected Denon15 codes (02-225, 02-226, 02-195, 02-198, 02-123, 02-124, 02-241, 02-242).
+- Golden: decode each Pronto capture in `deprecated-stereo-ir.yaml` (copied to `tests/fixtures/stereo_ir_pronto.yaml`) → expected Denon15 codes (02-225, 02-226, 02-195, 02-198, 02-123, 02-124, 02-241, 02-242).
 - Round trip: `decode(encode_press(c)) == [c]` for every code in the tables; `decode(chunk(c, n, gap)) == [c] * n`.
 - Denon-K bytes equal Denon's printed bytes for Quick Select (e.g. `54 32 40 41 12 13`).
 - `press_with_gap`: last space ≥ gap; no other durations changed.

@@ -240,7 +240,7 @@ async def test_end_to_end_over_serial(
     assert serial_is(rig, MAIN, input="CD", level=-35)()
     assert model.received[mark:] == ["MV625", "Z251"]
 
-    # The record player from HA, then the knob: Record Volume follows; nothing is sent.
+    # The record player from HA, then the knob: Volume slider follows; nothing is sent.
     broker.publish("stereo/cmd/record", "ON")
     await rig.until(serial_is(rig, MAIN, input="PHONO", level=-35))
     mark = len(model.received)
