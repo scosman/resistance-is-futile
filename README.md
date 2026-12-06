@@ -19,6 +19,7 @@ shairport-sync AirPlay receivers in a Proxmox container, USB DACs, and a Python 
 | --- | --- |
 | `AGENTS.md` | For agents: boundaries, how to reach the live container, deploy, talk to the amp, test |
 | `software/` | Code + spec-driven specs (`software/specs/projects/`) |
+| `ha/` | Home Assistant automations for the stereo (the live copies are in HA): `record_player_plug.yaml` |
 | `docs/research/` | Web research notes (IR volume, UX of the stack, prior art, dock port, buy-instead alternatives) |
 | `docs/images/` | Annotated service-manual drawings and photos |
 | `docs/reference/` | AVR-2308CI/AVR-888 service manual |
