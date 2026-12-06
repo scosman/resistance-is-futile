@@ -93,7 +93,7 @@ Done: [research/architecture-unknowns/summary.md](research/architecture-unknowns
 
 ## Bench test (prerequisite, before implementation)
 
-Which volume preset codes the 888 accepts (main and Zone 2), how they interact with Volume Limit, Zone 2 step size, and whether stepping below the minimum lands on a known floor. Run with test buttons added to the existing blaster firmware (`esphome/stereo-ir.yaml`); procedure and results in `stereo_v2/docs/bench_ir_presets.md`. Result sets the anchor method per zone. **Done 2026-11-29:** -20/-40 dB presets work in both zones (both use `preset`); Zone 2 steps 1 dB; zone ON/OFF codes behave as the design assumes; settle ~6 s. Results in `stereo_v2/docs/bench_ir_presets.md`.
+Which volume preset codes the 888 accepts (main and Zone 2), how they interact with Volume Limit, Zone 2 step size, and whether stepping below the minimum lands on a known floor. Run with test buttons added to the existing blaster firmware (`esphome/deprecated-stereo-ir.yaml`); procedure and results in `stereo_v2/docs/bench_ir_presets.md`. Result sets the anchor method per zone. **Done 2026-11-29:** -20/-40 dB presets work in both zones (both use `preset`); Zone 2 steps 1 dB; zone ON/OFF codes behave as the design assumes; settle ~6 s. Results in `stereo_v2/docs/bench_ir_presets.md`.
 
 ## Manual validation (late phase, non-blocking)
 

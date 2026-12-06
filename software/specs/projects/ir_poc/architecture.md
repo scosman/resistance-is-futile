@@ -94,7 +94,7 @@ systemd/nqptp-override.conf drop-in for NQPTP in an unprivileged LXC
 
 Outside `software/`:
 
-- `esphome/stereo-ir.yaml` (repo root, with the user's other ESPHome devices): gains the `send_raw` action (see [components/ir.md](components/ir.md#firmware)). Bench-test buttons are removed in the Final decisions phase.
+- `esphome/deprecated-stereo-ir.yaml` (repo root, with the user's other ESPHome devices): gains the `send_raw` action (see [components/ir.md](components/ir.md#firmware)). Bench-test buttons are removed in the Final decisions phase.
 - `stereo_v2/docs/bench_ir_presets.md`: the prerequisite bench test.
 
 Runtime paths (never in git): `/var/lib/stereo/state.json` (systemd `StateDirectory`), `/run/stereo/` (generated shairport configs and FIFOs, `RuntimeDirectory`). In `--dev` mode both default to `software/.state/` and `software/.run/`, which are git-ignored.
@@ -364,7 +364,7 @@ All tests run in the cloud VM with no hardware. `uv run pytest` and `uv run ruff
 
 | Layer | What | How |
 |---|---|---|
-| Codec | Encode/decode round trip for every code in the table; golden test against the Pronto captures already in `esphome/stereo-ir.yaml` (decoded to the same device/OBC); Denon-K check bytes match Denon's printed bytes | pytest, fixtures copied into `tests/fixtures/` |
+| Codec | Encode/decode round trip for every code in the table; golden test against the Pronto captures already in `esphome/deprecated-stereo-ir.yaml` (decoded to the same device/OBC); Denon-K check bytes match Denon's printed bytes | pytest, fixtures copied into `tests/fixtures/` |
 | Curve | AirPlay dB → level: endpoints, mute, rounding to step, clamping, offset; inverse for HA display; Volume pct mapping | pytest + hypothesis (monotonic, always within [min, cap]) |
 | Config | Both option files load; each validation rule rejects a bad example | pytest |
 | shairport conf | Rendered config per target matches golden files for layouts A and B | pytest, golden files |

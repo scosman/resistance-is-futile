@@ -1,4 +1,4 @@
-# The learned Pronto captures from esphome/stereo-ir.yaml (its switch: section, verbatim),
+# The learned Pronto captures from esphome/deprecated-stereo-ir.yaml (its switch: section, verbatim),
 # used as golden input for the codec. Each switch's codes are listed in tests/ir/test_codec.py.
 
 switch:
