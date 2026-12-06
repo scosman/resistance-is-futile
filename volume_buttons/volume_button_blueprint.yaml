@@ -1,0 +1,128 @@
+# HA blueprint: a two-button remote (up / down) steps the stereo's volume slider.
+# Install and use: stereo_v2/volume_buttons/README.md. The live copy is in HA; keep this file in
+# sync with it.
+#
+# Each press goes to the next step of a fixed grid (16 steps: 0, 6.25, 12.5 … 100 %). A level
+# between two steps (set from the iPhone or the slider) goes to the next grid step in the
+# direction of the press, so a press is never larger than one step.
+#
+# Presses: multi_press_N ("Pressed once", "Pressed twice" … on Matter remotes) is N steps, so quick
+# presses that the remote groups into one event all count. Other single-press types (for example
+# short_release on a remote with no multi-press) go in the "Extra press event types" input.
+blueprint:
+  name: Stereo volume button
+  description: >-
+    An "up" and a "down" button step the stereo volume slider by 1/16 (or the number of steps
+    you set). Source: stereo_v2/volume_buttons/ in scosman-home.
+  domain: automation
+  input:
+    up_button:
+      name: Up button
+      description: The event entity of the "up" button.
+      selector:
+        entity:
+          filter:
+            - domain: event
+    down_button:
+      name: Down button
+      description: The event entity of the "down" button.
+      selector:
+        entity:
+          filter:
+            - domain: event
+    volume:
+      name: Volume slider
+      description: The stereo service's volume slider (device "Stereo", entity "Volume").
+      default: number.stereo_volume
+      selector:
+        entity:
+          filter:
+            - domain: number
+    steps:
+      name: Steps
+      description: The number of steps from 0 to 100 %. 16 steps = 6.25 % for each press.
+      default: 16
+      selector:
+        number:
+          min: 2
+          max: 50
+          step: 1
+          mode: box
+    press_event_types:
+      name: Extra press event types
+      description: >-
+        multi_press_1, multi_press_2 … ("Pressed once", "Pressed twice" …) always work: N presses
+        make N steps. Add other event_type values that mean one press only if the remote does not
+        send multi_press_N (for example short_release). Do not add a type that comes with
+        multi_press_1: one press then makes two steps.
+      default: []
+      selector:
+        text:
+          multiple: true
+
+# queued: quick presses all count, in order. Each run waits for the slider to update before the
+# next run reads it (see the wait at the end).
+mode: queued
+max: 10
+max_exceeded: silent
+
+variables:
+  volume: !input volume
+  steps: !input steps
+  press_event_types: !input press_event_types
+  presses: >-
+    {% set t = trigger.to_state.attributes.event_type | default('') %}
+    {% if t in press_event_types %}1
+    {% elif t is match('multi_press_[0-9]+$') %}{{ t[12:] | int }}
+    {% else %}0{% endif %}
+
+triggers:
+  - trigger: state
+    id: up
+    entity_id: !input up_button
+    # A button that comes back from "unavailable" (HA restart, lost device) is not a press.
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+  - trigger: state
+    id: down
+    entity_id: !input down_button
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+
+conditions:
+  # Other events (hold, release, "multi_press_ongoing") are not presses.
+  - condition: template
+    value_template: "{{ presses > 0 }}"
+  # The slider is "unavailable" while the stereo service is down.
+  - condition: template
+    value_template: "{{ is_number(states(volume)) }}"
+
+actions:
+  - variables:
+      step: "{{ 100 / steps }}"
+      current: "{{ states(volume) | float }}"
+      # The slider state has one decimal (18.75 shows as 18.8): a level within 0.1 step of a
+      # grid step counts as on it.
+      target: >-
+        {% set position = current / step %}
+        {% if trigger.id == 'up' %}
+          {% set n = (position + 0.1) | round(0, 'floor') + presses %}
+        {% else %}
+          {% set n = (position - 0.1) | round(0, 'ceil') - presses %}
+        {% endif %}
+        {{ [0, [100, n * step] | min] | max }}
+  # At 0 % or 100 % there is nothing to do.
+  - condition: template
+    value_template: "{{ target != current }}"
+  - action: number.set_value
+    target:
+      entity_id: "{{ volume }}"
+    data:
+      value: "{{ target }}"
+  # The new level comes back from the service over MQTT. Wait for it so that the next queued
+  # press starts from the new level, not the old one.
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: !input volume
+    timeout: "00:00:02"
+    continue_on_timeout: true
