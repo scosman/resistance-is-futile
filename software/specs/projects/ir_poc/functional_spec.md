@@ -14,6 +14,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - Recovers from reboots (Proxmox, containers, MQTT, Home Assistant, the ESP32, the amp losing power) with no manual fixes.
 - Volume safety: never above a configured cap, including "set volume to 100".
 - Record player: a Home Assistant "Record Player" switch turns the amp on and switches to Phono (the record player wins over AirPlay; AirPlay plays on Zone 2 while it is on). A "Volume" slider controls the Denon main level at all times (same scale as AirPlay). Auto-off after 4 h.
+- Kitchen Speakers: an HA switch that turns Zone 2 on/off. Each AirPlay session starts with both rooms playing; turning it off releases Zone 2 for the rest of the session.
 
 ## Hardware context
 
@@ -32,7 +33,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 4. **Amp driver interface**: power, zone on/off, input, set exact volume, step, preset. IR implementation now; RS-232 implementation later with no other changes.
 5. **Zone controller / policy service (Python)**: maps AirPlay targets to zones, owns tracked state, decides what to send. Behaviour below.
 6. **Outdoor controller**: turns the smart plug on/off from the outdoor receiver's activity (via Homebridge).
-7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Volume" slider (the Denon main level, 0–100 %; entity `stereo_record_volume`), tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
+7. **Home Assistant exposure**: entities published to HA (e.g. MQTT discovery): "Fix stereo volume" button, "Record Player" switch, "Kitchen Speakers" switch (Zone 2 on/off), "Volume" slider (the Denon main level, 0–100 %; entity `stereo_record_volume`), tracked volume per zone, amp power state, current input, P2 Zone 2 volume slider.
 8. **CLI tools**: IR timing test, send-any-named-code test (see Tools).
 
 ## Install and maintenance
@@ -71,6 +72,7 @@ Goal: a working AirPlay 2 system for the Denon AVR-888 (main zone + Zone 2) and 
 - **Fix stereo volume (HA button)**: re-sends each zone's power state (and input, if on), then re-anchors as above; realigns tracked state with the amp, including after a missed power on/off.
 - **Nightly reset**: at the configured time (default 04:00), if nothing is playing and the record player is off: power on, repair as in standby (anchor, step back, AirPlay input), power off. Catches drift and recovers state after an amp power loss. Skipped and retried next night if anything is active.
 - **Record Player switch (HA)**: on → power on if needed, select Phono, set the main zone to the tracked level. The record player wins over AirPlay: an AirPlay start while the record player is on keeps main on Phono (the AirPlay target still drives Zone 2 as usual). Off → select the AirPlay input (CD) at once; if the AirPlay target is playing, main returns to AirPlay, otherwise release (standby). While on, the record player has no activity signal, so normal standby doesn't apply; instead it auto-offs (as if switched off) after a configured time, default 4 h.
+- **Kitchen Speakers switch (HA)**: on/off for Zone 2. Defaults to on each session (both rooms play). Off releases Zone 2 at once; AirPlay starts/resumes don't take Zone 2 while it is off. The switch goes back on when the AirPlay target's session ends (no playback for `standby_delay_s`). No volume control: Zone 2 keeps the fixed `zone2_offset_db` from main. Not persisted (a restart turns it back on). The HA HomeKit Bridge includes the `switch` domain, so it also appears in HomeKit.
 - **Volume slider (HA)**: one volume for the system (display name "Volume", entity `stereo_record_volume`). Always shows and controls the Denon main level (same curve and cap as AirPlay, shown on the same 0–100 % scale), whether or not AirPlay or the record player is active. AirPlay volume events update it; a knob turn on the amp updates it. AirPlay's own saved volume is not changed by the slider (AirPlay is one-way). P3 (not feasible): two-way volume to AirPlay (a knob turn moving the phone's AirPlay slider).
 - **Outdoor**: smart plug on at active start, off after the standby delay; volume handled in software by the receiver.
 - **Recovery**: tracked state persisted to disk. On service restart, state is trusted if the amp hasn't been power-cycled; otherwise re-anchor before the next volume change. Restarts of shairport-sync, MQTT, HA or the ESP32 never cause a volume jump or an above-cap level. Retained MQTT state is not re-run as events.
@@ -110,7 +112,7 @@ Real tests decide the final config; the software supports every option below, an
 
 ## Out of scope / later
 
-- P2: separate Zone 2 volume slider in HA under Option 1.
+- ~~P2: separate Zone 2 volume slider in HA under Option 1.~~ Replaced by the Kitchen Speakers switch (on/off only).
 - Wired IR via USB microcontroller (Pico) or LIRC USB transmitter: later upgrade; same transmitter input format.
 - RS-232 driver (parked plan).
 - HA status dashboard (P3).

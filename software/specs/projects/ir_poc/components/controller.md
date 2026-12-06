@@ -161,10 +161,13 @@ class ControllerState:
 
 A zone has at most one owner. It is on while it has an owner, or while its standby repair hasn't finished.
 
-- `active_start` or `resume` for target T: T takes every zone in `T.zones` **that is not held by the record player** (the record player wins). Cancels those zones' standby timers. If the record player is on main, main stays on Phono and T drives only Zone 2.
+- `active_start` or `resume` for target T: T takes every zone in `T.zones` **that is not held by the record player** and **not blocked by the Kitchen Speakers switch** (the record player and the kitchen switch both win). Cancels those zones' standby timers. If the record player is on main, main stays on Phono and T drives only Zone 2.
 - `pause` or `active_end` for T (also `process_exited`): T stays owner but is not playing; start the zones' standby timers (`standby_delay_s`).
 - Record switch on: record takes `record_player.zones` (main), preempting any AirPlay owner there. Starts the auto-off timer (`auto_off_h`, measured from `record_since`, which is persisted, so a restart doesn't extend it).
 - Record switch off, or auto-off: record releases its zones. A zone with an active, playing AirPlay target is re-owned by it (input switches to CD at once); otherwise the zone is released (standby).
+- Kitchen Speakers switch off: if AirPlay owns Zone 2, it is released at once. While off, AirPlay starts/resumes don't take Zone 2.
+- Kitchen Speakers switch on (while the driving target is active): Zone 2 joins (if paused, with a standby timer). If the target is not active, Zone 2 joins on the next start.
+- Session end: the switch goes back on when Zone 2's driving target hasn't played for `standby_delay_s` (the `session_end` timer, same delay as standby). Turned off while idle, it holds for an AirPlay start within that delay.
 - One volume: AirPlay volume events update `last_level[main]` even while the record player owns main, so the HA Volume slider always tracks the AirPlay level and the amp volume changes.
 - Release to a standby repair (standby expiry, record off): `last_level[zone]` is first set to the driving target's AirPlay level when known, so the repair restores the AirPlay resume level (Power On Level = Last).
 
@@ -187,6 +190,7 @@ Volume events update `T.airplay_db` (persisted) whether or not T is active; desi
 
 - **Standby timer**, per zone: posts `TimerEvent("standby", zone)`. On fire, if the zone's owner isn't playing: owner = None, `reconciler.request(RepairJob(zone))`.
 - **Record auto-off**: posts `TimerEvent("record_auto_off")`.
+- **Session end**: posts `TimerEvent("session_end")`. Fired when Zone 2's driving target hasn't played for `standby_delay_s`. Turns the Kitchen Speakers switch back on. Armed on pause / active_end / process_exited; cancelled on active_start / resume. `restart=False` (like standby: a second pause doesn't push it out).
 - **Nightly**: computes the next local `nightly_reset` time; at fire, runs the job only if every zone is off, no target is active and the record player is off. Otherwise it logs "skipped" and waits for the next night. `last_nightly` is persisted.
 
 Timers use the injected `Clock` (`monotonic()`, `now()`, `call_at()`), so tests run in virtual time.
@@ -195,6 +199,7 @@ Timers use the injected `Clock` (`monotonic()`, `now()`, `call_at()`), so tests 
 
 - `fix_volume` → `FixJob(zones that have a desired state)`, on or off.
 - `record_player(on)` → ownership rules above.
+- `kitchen_speakers(on)` → ownership rules above. On/off only; no volume control. Zone 2 keeps the fixed `zone2_offset_db` from main. Not persisted: a restart turns it back on.
 - `volume(pct)` → `last_level[main] = curve.from_pct(pct)`; if main is on (any owner), desired level updates immediately. The slider ("Volume") always shows and controls the Denon main level, whether or not AirPlay or the record player is active. AirPlay's own saved volume is untouched (one-way protocol), so the next AirPlay volume event moves the amp back to the curve of that value.
 - `zone2_volume(pct)` (P2): reserved, not implemented in this project.
 
@@ -217,6 +222,7 @@ MQTT discovery under `homeassistant/`, one device "Stereo", availability `stereo
 |---|---|---|
 | Fix stereo volume | button | cmd `stereo/cmd/fix` |
 | Record Player | switch | cmd `stereo/cmd/record`, state `stereo/record` (retained) |
+| Kitchen Speakers | switch | cmd `stereo/cmd/kitchen`, state `stereo/kitchen` (retained) |
 | Volume | number 0–100, slider | cmd `stereo/cmd/record_volume`, state `stereo/main/pct` (retained) |
 | Main volume / Zone 2 volume | sensor (dB) | `stereo/<zone>/db`; attributes `exact`, `lo_db`, `hi_db` |
 | Main / Zone 2 power | binary_sensor | `stereo/<zone>/on` |

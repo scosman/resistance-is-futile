@@ -10,11 +10,13 @@ def test_valid_events() -> None:
     assert ReceiverEvent("stereo", "volume", -12.5).airplay_db == -12.5
     assert ReceiverEvent("stereo", "active_start").airplay_db is None
     assert HaCommand("record_player", on=False).on is False
+    assert HaCommand("kitchen_speakers", on=True).on is True
     assert HaCommand("volume", pct=0).pct == 0
     assert HaCommand("zone2_volume", pct=100).pct == 100
     assert HaCommand("fix_volume").kind == "fix_volume"
     assert TimerEvent("standby", ZoneId.ZONE2).zone is ZoneId.ZONE2
     assert TimerEvent("nightly").zone is None
+    assert TimerEvent("session_end").zone is None
 
 
 @pytest.mark.parametrize(
@@ -23,6 +25,7 @@ def test_valid_events() -> None:
         lambda: ReceiverEvent("stereo", "volume"),
         lambda: ReceiverEvent("stereo", "pause", -10.0),
         lambda: HaCommand("record_player"),
+        lambda: HaCommand("kitchen_speakers"),
         lambda: HaCommand("fix_volume", on=True),
         lambda: HaCommand("volume"),
         lambda: HaCommand("volume", pct=100.5),

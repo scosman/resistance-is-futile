@@ -23,7 +23,9 @@ log = logging.getLogger("stereo.ha")
 CMD_FIX = "stereo/cmd/fix"
 CMD_RECORD = "stereo/cmd/record"
 CMD_RECORD_VOLUME = "stereo/cmd/record_volume"
+CMD_KITCHEN = "stereo/cmd/kitchen"
 RECORD_TOPIC = "stereo/record"
+KITCHEN_TOPIC = "stereo/kitchen"
 RECORD_VOLUME_TOPIC = "stereo/main/pct"
 AMP_CONNECTED_TOPIC = "stereo/amp_connected"
 OLD_IR_CONNECTED_TOPIC = "stereo/ir_connected"
@@ -75,6 +77,17 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
                 "name": "Record Player",
                 "command_topic": CMD_RECORD,
                 "state_topic": RECORD_TOPIC,
+                "payload_on": ON,
+                "payload_off": OFF,
+            },
+        ),
+        (
+            "switch",
+            "kitchen_speakers",
+            {
+                "name": "Kitchen Speakers",
+                "command_topic": CMD_KITCHEN,
+                "state_topic": KITCHEN_TOPIC,
                 "payload_on": ON,
                 "payload_off": OFF,
             },
@@ -174,6 +187,7 @@ def state_payloads(
     if status is None:
         return states
     states[RECORD_TOPIC] = _on_off(status.record_on)
+    states[KITCHEN_TOPIC] = _on_off(status.kitchen_on)
     states[RECORD_VOLUME_TOPIC] = f"{status.volume_pct:.1f}"
     for zone, z in status.amp.zones.items():
         states[zone_db_topic(zone)] = _level_json(z)
@@ -206,6 +220,9 @@ def parse_command(message: MqttMessage) -> HaCommand | None:
         case "stereo/cmd/record":
             if payload.upper() in (ON, OFF):
                 return HaCommand("record_player", on=payload.upper() == ON)
+        case "stereo/cmd/kitchen":
+            if payload.upper() in (ON, OFF):
+                return HaCommand("kitchen_speakers", on=payload.upper() == ON)
         case "stereo/cmd/record_volume":
             try:
                 pct = float(payload)
@@ -228,7 +245,7 @@ class HaBridge:
         """State payloads published on the current connection."""
 
     def start(self) -> None:
-        for topic in (CMD_FIX, CMD_RECORD, CMD_RECORD_VOLUME):
+        for topic in (CMD_FIX, CMD_RECORD, CMD_KITCHEN, CMD_RECORD_VOLUME):
             self._mqtt.subscribe(topic, self._on_command)
         self._mqtt.add_on_connect(self._on_connect)
 

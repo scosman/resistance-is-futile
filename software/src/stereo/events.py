@@ -9,8 +9,10 @@ from stereo.amp.model import ZoneId
 type ReceiverEventKind = Literal[
     "active_start", "active_end", "pause", "resume", "volume", "process_started", "process_exited"
 ]
-type HaCommandKind = Literal["fix_volume", "record_player", "volume", "zone2_volume"]
-type TimerEventKind = Literal["standby", "record_auto_off", "nightly"]
+type HaCommandKind = Literal[
+    "fix_volume", "record_player", "kitchen_speakers", "volume", "zone2_volume"
+]
+type TimerEventKind = Literal["standby", "record_auto_off", "nightly", "session_end"]
 
 
 @dataclass(frozen=True)
@@ -29,13 +31,13 @@ class ReceiverEvent:
 class HaCommand:
     kind: HaCommandKind
     on: bool | None = None
-    """`record_player` only."""
+    """Switches only: `record_player`, `kitchen_speakers`."""
     pct: float | None = None
     """`volume` / `zone2_volume` only, 0..100."""
 
     def __post_init__(self) -> None:
-        if (self.kind == "record_player") != (self.on is not None):
-            raise ValueError("on is required for record_player and only for it")
+        if (self.kind in ("record_player", "kitchen_speakers")) != (self.on is not None):
+            raise ValueError("on is required for switch commands and only for them")
         takes_pct = self.kind in ("volume", "zone2_volume")
         if takes_pct != (self.pct is not None):
             raise ValueError("pct is required for slider commands and only for them")

@@ -191,6 +191,24 @@
   "unit_of_measurement": "dB",
   "value_template": "{{ value_json.db }}"
  },
+ "homeassistant/switch/stereo/kitchen_speakers/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/kitchen",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over IR",
+   "name": "Stereo"
+  },
+  "name": "Kitchen Speakers",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/kitchen",
+  "unique_id": "stereo_kitchen_speakers"
+ },
  "homeassistant/switch/stereo/record_player/config": {
   "availability_topic": "stereo/status",
   "command_topic": "stereo/cmd/record",

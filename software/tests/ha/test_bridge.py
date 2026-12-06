@@ -33,6 +33,7 @@ def status(
             }
         ),
         record_on=record_on,
+        kitchen_on=True,
         volume_pct=50.0,
         playing={"stereo": playing, "outdoor": False},
     )
@@ -52,6 +53,7 @@ def test_state_payloads(cfg: Config) -> None:
     assert states == {
         "stereo/amp_connected": "ON",
         "stereo/record": "ON",
+        "stereo/kitchen": "ON",
         "stereo/main/pct": "50.0",
         "stereo/main/db": '{"db": -37.5, "exact": true, "lo_db": -37.5, "hi_db": -37.5}',
         "stereo/main/on": "ON",
@@ -134,11 +136,15 @@ def test_commands_go_to_the_controller(cfg: Config) -> None:
     rig.broker.publish("stereo/cmd/record", "ON")
     rig.broker.publish("stereo/cmd/record", "off")
     rig.broker.publish("stereo/cmd/record_volume", "42.5")
+    rig.broker.publish("stereo/cmd/kitchen", "OFF")
+    rig.broker.publish("stereo/cmd/kitchen", "on")
     assert rig.posted == [
         HaCommand("fix_volume"),
         HaCommand("record_player", on=True),
         HaCommand("record_player", on=False),
         HaCommand("volume", pct=42.5),
+        HaCommand("kitchen_speakers", on=False),
+        HaCommand("kitchen_speakers", on=True),
     ]
 
 
@@ -146,6 +152,7 @@ def test_commands_go_to_the_controller(cfg: Config) -> None:
     ("topic", "payload"),
     [
         ("stereo/cmd/record", "maybe"),
+        ("stereo/cmd/kitchen", "1"),
         ("stereo/cmd/record_volume", "abc"),
         ("stereo/cmd/record_volume", "nan"),
         ("stereo/cmd/record_volume", "150"),

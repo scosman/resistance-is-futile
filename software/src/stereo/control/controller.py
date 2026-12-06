@@ -20,6 +20,12 @@ The record player wins over AirPlay: an AirPlay start while the record player is
 on Phono (the AirPlay target still drives Zone 2). Turning the record player off returns main
 to its AirPlay target if that target is playing, else releases it (standby).
 
+The Kitchen Speakers switch (Zone 2, on/off only): while it is off, AirPlay doesn't take Zone 2
+(turning it off releases Zone 2 at once). It is for one session: it goes back on when the
+session of Zone 2's AirPlay target ends, i.e. that target hasn't played for the standby delay
+(the `session_end` timer). Turned off while idle, it holds for an AirPlay start within that
+delay. Not saved: a restart turns it back on.
+
 Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
 releases or resets it. A held zone whose believed state is fully known starts with desired =
 believed, so maintenance (Fix) has a level to return to. A zone whose power is unknown at
@@ -50,6 +56,9 @@ RECORD = "record"
 """Owner value for the record player (target owners are "airplay:<key>")."""
 _AIRPLAY = "airplay:"
 _AUTO_OFF = "record_auto_off"
+_SESSION_END = "session_end"
+KITCHEN = ZoneId.ZONE2
+"""The zone the Kitchen Speakers switch turns on and off."""
 _NIGHTLY = "nightly"
 _NIGHTLY_REARM_AFTER = timedelta(minutes=1)
 """After a nightly fire, the next is armed from a minute later, so a wall clock that lags the
@@ -75,6 +84,8 @@ class ControllerStatus:
 
     amp: AmpState
     record_on: bool
+    kitchen_on: bool
+    """The Kitchen Speakers switch."""
     volume_pct: float
     """Main's level target on the Volume slider's scale (0..100, same curve as AirPlay)."""
     playing: Mapping[str, bool]
@@ -122,6 +133,7 @@ class Controller:
         self._record_on = saved.record_on if saved else False
         self._record_since = saved.record_since if saved and saved.record_on else None
         self._last_nightly = saved.last_nightly if saved else None
+        self._kitchen_on = True
         self._held = set(ZoneId)
         self._unread: set[ZoneId] = set()
         """Zones whose power was unknown at `start()`: started once the amp reports them."""
@@ -255,6 +267,7 @@ class Controller:
         return ControllerStatus(
             amp=self._amp,
             record_on=self._record_on,
+            kitchen_on=self._kitchen_on,
             volume_pct=self._curves[ZoneId.MAIN].to_pct(self._last_level[ZoneId.MAIN]),
             playing={key: t.playing for key, t in self._targets.items()},
         )
@@ -267,6 +280,7 @@ class Controller:
             log.warning("event for an unknown target", extra={"target": e.target})
             return
         log.debug("receiver event", extra={"target": e.target, "kind": e.kind})
+        was_playing = t.playing
         match e.kind:
             case "volume":
                 if not valid_airplay_db(e.airplay_db):
@@ -288,6 +302,7 @@ class Controller:
             if self._outdoor is not None:
                 self._outdoor.handle(e)
             return
+        self._track_session(e, was_playing=was_playing)
         owned = [zone for zone in ZoneId if self._owner[zone] == _AIRPLAY + e.target]
         match e.kind:
             case "active_start" | "resume":
@@ -306,12 +321,28 @@ class Controller:
                     for zone in (target_zones & record_zones) - set(owned):
                         self._follow_volume(e.target, zone)
 
+    def _track_session(self, e: ReceiverEvent, *, was_playing: bool) -> None:
+        """The session of the kitchen's AirPlay target: a start after the `session_end` timer
+        (or with none armed) is a new session, which turns the Kitchen Speakers back on."""
+        driver = self._cfg.zone_owner(KITCHEN)
+        if driver is None or e.target != driver.key:
+            return
+        match e.kind:
+            case "active_start" | "resume":
+                if not was_playing and not self._timers.armed(_SESSION_END):
+                    self._kitchen_reset()
+                self._timers.cancel(_SESSION_END)
+            case "pause" | "active_end" | "process_exited":
+                self._arm_session_end()
+
     def _start_playing(self, key: str) -> None:
         """The record player wins over AirPlay: zones owned by RECORD stay on Phono, and
-        AirPlay takes only the zones it can (Zone 2 in the normal layout)."""
+        AirPlay takes only the zones it can (Zone 2 in the normal layout). Zone 2 only while
+        the Kitchen Speakers switch is on."""
         for zone in self._cfg.target(key).zones:
-            if self._owner[zone] != RECORD:
-                self._take(zone, _AIRPLAY + key)
+            if self._owner[zone] == RECORD or (zone == KITCHEN and not self._kitchen_on):
+                continue
+            self._take(zone, _AIRPLAY + key)
 
     def _follow_volume(self, key: str, zone: ZoneId) -> None:
         level = self._airplay_level(key, zone)
@@ -350,6 +381,12 @@ class Controller:
                 self._last_level[ZoneId.MAIN] = self._curves[ZoneId.MAIN].from_pct(cmd.pct)
                 if self._owner[ZoneId.MAIN] is not None:
                     self._held.discard(ZoneId.MAIN)
+            case "kitchen_speakers":
+                assert cmd.on is not None  # checked by HaCommand
+                if cmd.on:
+                    self._kitchen_start()
+                else:
+                    self._kitchen_off()
             case "zone2_volume":
                 log.info("Zone 2 volume slider is not implemented (P2); ignored")
 
@@ -377,6 +414,34 @@ class Controller:
             else:
                 self._release(zone)
 
+    def _kitchen_start(self) -> None:
+        """Zone 2 joins its AirPlay target's session if there is one (paused: with a standby
+        timer, like the zones it already has)."""
+        self._kitchen_on = True
+        driver = self._cfg.zone_owner(KITCHEN)
+        if driver is None or self._owner[KITCHEN] is not None:
+            return
+        t = self._targets[driver.key]
+        if t.active:
+            self._take(KITCHEN, _AIRPLAY + driver.key)
+            if not t.playing:
+                self._arm_standby(KITCHEN)
+
+    def _kitchen_off(self) -> None:
+        """Zone 2 off at once if AirPlay has it; idle, it holds for the next start within the
+        standby delay."""
+        self._kitchen_on = False
+        if (self._owner[KITCHEN] or "").startswith(_AIRPLAY):
+            self._release(KITCHEN)
+        driver = self._cfg.zone_owner(KITCHEN)
+        if driver is not None and not self._targets[driver.key].playing:
+            self._arm_session_end()
+
+    def _kitchen_reset(self) -> None:
+        if not self._kitchen_on:
+            log.info("new session: kitchen speakers back on")
+            self._kitchen_on = True
+
     # --- timers --------------------------------------------------------------------------
 
     def _on_timer(self, e: TimerEvent) -> None:
@@ -389,6 +454,9 @@ class Controller:
                 if self._timers.take(_AUTO_OFF):
                     log.info("record player auto-off")
                     self._record_off()
+            case "session_end":
+                if self._timers.take(_SESSION_END):
+                    self._kitchen_reset()
             case "nightly":
                 if self._timers.take(_NIGHTLY):
                     self._nightly()
@@ -400,6 +468,14 @@ class Controller:
             self._cfg.schedule.standby_delay_s,
             lambda: self.post(TimerEvent("standby", zone)),
             restart=False,  # a second pause doesn't push the deadline out
+        )
+
+    def _arm_session_end(self) -> None:
+        self._timers.start(
+            _SESSION_END,
+            self._cfg.schedule.standby_delay_s,
+            lambda: self.post(TimerEvent("session_end")),
+            restart=False,  # like standby: a second pause doesn't push it out
         )
 
     def _arm_auto_off(self) -> None:
