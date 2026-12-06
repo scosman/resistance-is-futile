@@ -17,6 +17,7 @@ shairport-sync AirPlay receivers in a Proxmox container, USB DACs, and a Python 
 
 | Path | What |
 | --- | --- |
+| `AGENTS.md` | For agents: boundaries, how to reach the live container, deploy, talk to the amp, test |
 | `software/` | Code + spec-driven specs (`software/specs/projects/`) |
 | `docs/research/` | Web research notes (IR volume, UX of the stack, prior art, dock port, buy-instead alternatives) |
 | `docs/images/` | Annotated service-manual drawings and photos |
