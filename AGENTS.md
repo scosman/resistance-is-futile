@@ -19,7 +19,7 @@ ssh -o BatchMode=yes root@192.168.1.37 '<command>'
 
 | What | Where / value |
 | --- | --- |
-| Repo checkout | `/opt/scosman-home` (tracks `main`) |
+| Repo checkout | `/opt/scosman-home` (tracks `main`; a branch only during a live test, see Branches) |
 | Service | `stereo.service`, runs as user `stereo`, `uv run --frozen --no-sync stereo run` |
 | Config | `STEREO_CONFIG` in `.env` → `config/live.toml` (includes `option1.toml`, `common.toml`) |
 | Secrets | `/opt/scosman-home/stereo_v2/software/.env`: `MQTT_USERNAME`, `MQTT_PASSWORD`, `HA_TOKEN`, `HOMEBRIDGE_TOKEN`. Do not print the values. |
@@ -50,6 +50,18 @@ cd stereo_v2/software && stereo doctor
 - Run `./install.sh` (in `stereo_v2/software`) when it changed (pins, units, settings). It skips work already done.
 - After a deploy, check `stereo doctor` and the journal for `WARN`, `ERROR` or `Traceback`.
 - If only docs changed, a pull is enough: no restart.
+
+### Branches
+
+The container tracks `main`. To test a change live before it merges, you can deploy a branch:
+
+```sh
+cd /opt/scosman-home && git fetch origin && git checkout -B <branch> origin/<branch> && systemctl restart stereo
+```
+
+- A branch deploy is for the test only. After the test, always put the container back on `main`: preferably with the change merged (`git checkout main && git pull --ff-only && git branch -D <branch>`). If the change failed, go back to `main` without it, and restart.
+- Do not leave the container on a branch for a long time. Tell the user when it is on a branch and why.
+- If `main` then has the same code as the tested branch, no restart is necessary.
 
 ## Talk to the amp directly
 
