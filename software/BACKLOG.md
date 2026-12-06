@@ -20,9 +20,9 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
 - [ ] P3: HA status dashboard (functional spec).
 - [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob). **Not feasible** for now: shairport-sync does not expose a control channel for setting the AirPlay level from the receiver side.
 - [ ] **Clean up the old stereo system** (nothing of it is needed now; the new service does it all):
-  - Remove the AirPlay watcher Proxmox container.
+  - [x] Remove the AirPlay watcher Proxmox container: backed up by the user, then destroyed (2026-12-06).
   - Remove the old stereo automations from HomeKit (the Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, `../../HomekitAutomations.md`). **Deletes done (2026-12-06):** StereoController1–5, the 4 "zstereotoggle", "pause AirPlay when Denon turns off", the alias scenes. **Left: update** "outdoor speakers off at 9 pm" (→ the "Outdoor Speakers" plug), "indoor speakers off at 12:30 am" and "Stereo Leave Home == pause" (→ pause the new "Stereo" receiver, Record Player off; test that a HomeKit pause works on shairport-sync), and the Hue remote's Belkin buttons. In this repo, move the legacy stereo parts (e.g. `../../stereo_controller/`, `../../stereo_watcher/`, the stereo automations in `../../HomekitAutomations.md`) into a `deprecated/` folder and update the docs that point to them.
-  - [x] Remove the Homebridge dummy switches and the Broadlink stereo switches (`../../homebridgeConfig.json`): done in the repo 2026-12-06 (the live config was recorded first). Left: put the new config on the live Homebridge, restart it, and uninstall the disabled `homebridge-broadlink-rm-pro` plugin.
+  - [x] Remove the Homebridge dummy switches and the Broadlink stereo switches (`../../homebridgeConfig.json`): done in the repo 2026-12-06 (the live config was recorded first). Live Homebridge updated and restarted 2026-12-06. Left (if not done): uninstall the disabled `homebridge-broadlink-rm-pro` plugin.
   - Remove any legacy stereo switches in HA (there may be none).
   - Show the HA "Record Player" switch in HomeKit (HA's HomeKit Bridge), so Siri and HomeKit automations can use it (e.g. the 12:30 am and leave-home automations).
 
