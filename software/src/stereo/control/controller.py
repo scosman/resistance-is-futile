@@ -9,10 +9,16 @@ player. It is desired on while it has an owner. A zone without one is desired of
 AirPlay input and its resume level (`last_level`); the amp implementation decides how to get
 there (over IR, a standby repair: amp/button.py).
 
-`last_level[zone]` is the zone's level target. It follows the owning target's AirPlay volume
-(through the curve; Option 1 Zone 2 at the configured offset from main), and the Record Volume
-slider sets main's, whoever owns it, until the next AirPlay volume event. A level change made at
-the amp on an owned zone is adopted into it (clamped to the curve), without sending anything.
+`last_level[zone]` is the zone's level target — there is one volume, not separate modalities.
+It follows the owning target's AirPlay volume (through the curve; Option 1 Zone 2 at the
+configured offset from main), the HA Volume slider sets main's (whoever owns it, until the
+next AirPlay volume event), and AirPlay volume events update it even while the record player
+owns main (so the slider tracks the AirPlay level). A level change made at the amp on an
+owned zone is adopted into it (clamped to the curve), without sending anything.
+
+The record player wins over AirPlay: an AirPlay start while the record player is on keeps main
+on Phono (the AirPlay target still drives Zone 2). Turning the record player off returns main
+to its AirPlay target if that target is playing, else releases it (standby).
 
 Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
 releases or resets it. A held zone whose believed state is fully known starts with desired =
@@ -69,8 +75,8 @@ class ControllerStatus:
 
     amp: AmpState
     record_on: bool
-    record_volume_pct: float
-    """Main's level target on the Record Volume slider's scale."""
+    volume_pct: float
+    """Main's level target on the Volume slider's scale (0..100, same curve as AirPlay)."""
     playing: Mapping[str, bool]
     """Per target key."""
 
@@ -206,8 +212,8 @@ class Controller:
 
     def on_amp_external(self, zone: ZoneId, z: ZoneState) -> None:
         """The amp's `on_external`: a change made at the amp. An exact level on an owned zone
-        becomes its level target, clamped to the curve (so Record Volume follows the knob and
-        it is saved); nothing is sent, so a level above the cap stays where the knob put it.
+        becomes its level target, clamped to the curve (so the Volume slider follows the knob
+        and it is saved); nothing is sent, so a level above the cap stays where the knob put it.
         Power and input changes are not adopted (the amp handles them).
 
         A held zone (e.g. the record player's after a restart) has had nothing pushed but the
@@ -249,7 +255,7 @@ class Controller:
         return ControllerStatus(
             amp=self._amp,
             record_on=self._record_on,
-            record_volume_pct=self._curves[ZoneId.MAIN].to_pct(self._last_level[ZoneId.MAIN]),
+            volume_pct=self._curves[ZoneId.MAIN].to_pct(self._last_level[ZoneId.MAIN]),
             playing={key: t.playing for key, t in self._targets.items()},
         )
 
@@ -261,7 +267,6 @@ class Controller:
             log.warning("event for an unknown target", extra={"target": e.target})
             return
         log.debug("receiver event", extra={"target": e.target, "kind": e.kind})
-        was_playing = t.playing
         match e.kind:
             case "volume":
                 if not valid_airplay_db(e.airplay_db):
@@ -286,24 +291,25 @@ class Controller:
         owned = [zone for zone in ZoneId if self._owner[zone] == _AIRPLAY + e.target]
         match e.kind:
             case "active_start" | "resume":
-                self._start_playing(e.target, preempt_record=not was_playing)
+                self._start_playing(e.target)
             case "pause" | "active_end" | "process_exited":
                 for zone in owned:
                     self._arm_standby(zone)
             case "volume":
                 for zone in owned:
                     self._follow_volume(e.target, zone)
+                # One volume: AirPlay level also updates record-player zones that the
+                # target normally drives, so the HA slider tracks the AirPlay level.
+                if self._record_on:
+                    target_zones = set(self._cfg.target(e.target).zones)
+                    record_zones = set(self._cfg.record_player.zones)
+                    for zone in (target_zones & record_zones) - set(owned):
+                        self._follow_volume(e.target, zone)
 
-    def _start_playing(self, key: str, *, preempt_record: bool) -> None:
-        """Only a real start (the target wasn't playing) preempts the record player:
-        shairport-sync also sends a resume after a flush (seek, track skip), and skipping a
-        track on the Zone 2 stream must not switch the record player off."""
-        zones = self._cfg.target(key).zones
-        record_zones = set(self._cfg.record_player.zones)
-        if preempt_record and self._record_on and set(zones) & record_zones:
-            log.info("AirPlay start preempts the record player", extra={"target": key})
-            self._record_off()  # `key` is playing, so it re-owns the zones it drives
-        for zone in zones:
+    def _start_playing(self, key: str) -> None:
+        """The record player wins over AirPlay: zones owned by RECORD stay on Phono, and
+        AirPlay takes only the zones it can (Zone 2 in the normal layout)."""
+        for zone in self._cfg.target(key).zones:
             if self._owner[zone] != RECORD:
                 self._take(zone, _AIRPLAY + key)
 
@@ -339,7 +345,7 @@ class Controller:
                     self._record_start()
                 else:
                     self._record_off()
-            case "record_volume":
+            case "volume":
                 assert cmd.pct is not None  # checked by HaCommand
                 self._last_level[ZoneId.MAIN] = self._curves[ZoneId.MAIN].from_pct(cmd.pct)
                 if self._owner[ZoneId.MAIN] is not None:
@@ -356,7 +362,7 @@ class Controller:
         self._arm_auto_off()
 
     def _record_off(self) -> None:
-        """Switch off, auto-off or AirPlay preemption: each record zone goes back to its
+        """Switch off or auto-off: each record zone goes back to its
         AirPlay target if that is playing, else it is released (standby)."""
         if not self._record_on:
             return
@@ -459,10 +465,10 @@ class Controller:
         """No owner: desired off at its resume level (over IR the amp runs the standby repair
         to it now, unless the zone is known to be off already).
 
-        The resume level is the driving target's AirPlay level, not a Record Volume slider
-        level: with Power On Level = Last the next AirPlay start comes on at it, and only
-        steps after the settle delay, so a louder record level would play loud for that
-        long."""
+        The resume level is the driving target's AirPlay level when known: with Power On
+        Level = Last the next AirPlay start comes on at it, and only steps after the settle
+        delay, so a level set by the slider while idle would play at that level for that long
+        if AirPlay resumed at a different level."""
         self._timers.cancel(_standby(zone))
         self._owner[zone] = None
         self._held.discard(zone)
@@ -480,9 +486,8 @@ class Controller:
         if owner is not None:
             playing = self._targets[owner.removeprefix(_AIRPLAY)].playing
             return ZoneDesired(True, z.airplay_input, level), playing
-        # The resume level: the AirPlay level of the zone's target when known, never a Record
-        # Volume level set while idle (that stays in `last_level` as the next record-on level).
-        # See `_release`.
+        # The resume level: the AirPlay level of the zone's target when known, so the amp is at
+        # the AirPlay level when it next wakes (Power On Level = Last). See `_release`.
         driver = self._cfg.zone_owner(zone)
         restore = self._airplay_level(driver.key, zone) if driver is not None else None
         return ZoneDesired(False, z.airplay_input, level if restore is None else restore), False

@@ -99,7 +99,7 @@ class ControllerMachine(RuleBasedStateMachine):
                     HaCommand("record_player", on=False),
                 ]
             ),
-            st.floats(0, 100).map(lambda pct: HaCommand("record_volume", pct=pct)),
+            st.floats(0, 100).map(lambda pct: HaCommand("volume", pct=pct)),
         )
     )
     def command(self, cmd: HaCommand) -> None:

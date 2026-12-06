@@ -15,10 +15,10 @@ Enhancements and known minor issues, not scheduled. Live findings are in [`TEST_
   - **Anything else** the research finds.
 - [x] **Serial (RS-232) volume control**: exact set and real state reads instead of IR stepping. **Done 2026-12-05**: the live config runs `amp.driver = "serial"` (`specs/projects/serial_driver/`, `TEST_RESULTS.md` Serial L0–L2). **IR rollback:** set `amp.driver = "ir"` in `config/live.toml`, plug the MCE transceiver back into `cellar`, `pct reboot 120` (its node is captured at container start), `systemctl restart stereo`, `stereo doctor`.
 - [ ] **Separate volume control for the Kitchen (Zone 2)** under Option 1, as an alternative to two AirPlay receivers: e.g. the functional spec's P2 Zone 2 volume slider in HA (`zone2_volume`, reserved), overriding the fixed `zone2_offset_db`.
-- [ ] **Tune the record player options** → in progress as the task "Record player UX & volume alignment" (2026-12-06).
+- [x] **Tune the record player options** — done: record player wins over AirPlay, one "Volume" slider (2026-12-06).
 - [ ] **Record player smart plug:** the record player's smart plug detects the turntable spinning (power draw) and turns the amp on (the Record Player switch) automatically; "Record Player off" (and the 4 h auto-off) turns the plug off, so the turntable doesn't spin all night.
 - [ ] P3: HA status dashboard (functional spec).
-- [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob).
+- [ ] **P3: two-way volume to AirPlay:** a knob turn on the amp should move the AirPlay volume slider on the phone to match (today only HA follows the knob). **Not feasible** for now: shairport-sync does not expose a control channel for setting the AirPlay level from the receiver side.
 - [ ] **Clean up the old stereo system** (nothing of it is needed now; the new service does it all):
   - Remove the AirPlay watcher Proxmox container.
   - Remove the old stereo automations from HomeKit (the Belkin / airplay-watcher / Homebridge dummy-switch and Broadlink setup, `../../HomekitAutomations.md`). In this repo, move the legacy stereo parts (e.g. `../../stereo_controller/`, `../../stereo_watcher/`, the stereo automations in `../../HomekitAutomations.md`) into a `deprecated/` folder and update the docs that point to them.

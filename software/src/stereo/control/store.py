@@ -12,8 +12,8 @@ retained MQTT message so a rebuilt container can seed from it. Schema version 1:
 
 The architecture's example stores one `level` number per zone. Here `level` is the believed
 range `[lo, hi]` (a range since Phase 3: a failed send leaves a range, which a restart must not
-narrow), and `last_level` is the resume level a repair restores (the Record Volume slider
-changes it without changing any `airplay_db`, so it can't be derived).
+narrow), and `last_level` is the resume level a repair restores (the Volume slider changes it
+without changing any `airplay_db`, so it can't be derived).
 """
 
 import json

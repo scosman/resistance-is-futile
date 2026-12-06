@@ -47,7 +47,7 @@ class VolumeCurve:
         return self._on_grid(self.min_level + fraction * (self.cap_level - self.min_level))
 
     def from_pct(self, pct: float) -> Level:
-        """HA slider (Record Volume) on the AirPlay scale: 0 % is AirPlay -30, 100 % is 0."""
+        """HA Volume slider on the AirPlay scale: 0 % is AirPlay -30, 100 % is 0."""
         return self.from_airplay(pct / 100 * 30 + AIRPLAY_MIN_DB)
 
     def to_pct(self, level: Level) -> float:

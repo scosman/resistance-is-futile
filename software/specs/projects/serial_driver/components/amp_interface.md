@@ -69,7 +69,7 @@ Owns what `app.py` builds today: `IrTransport` (`_transport` factory moves here)
 - Docstring: the repair contract text moves to `button.py`; the Controller docstring says "a zone without an owner is desired off at its resume level; the amp implementation decides how to get there".
 - New `on_amp_external(zone, z: ZoneState)` (wired in Phase 2, harmless under IR since never called): if `z.level.exact` and the zone has an owner, `self._last_level[zone] = curve.clamp(z.level.lo)` (clamp: 0%..100%, i.e. `min_level..cap`); recompute `(desired, playing) = self._desired(zone)`; set `self._pushed[zone] = (desired, playing)` and call `amp.adopt(zone, desired, playing=playing)`; then `_changed()`. Power and input changes are not adopted (the amp's edge-triggered model handles them; functional spec).
   - Option 1: `_desired` for Zone 2 is computed from its own `_last_level`, so adopting main does not move Zone 2 (functional spec).
-  - Record player: main's `_last_level` is the Record Volume level, so the HA slider follows the knob.
+  - Record player: main's `_last_level` is the Volume slider level, so the HA slider follows the knob.
 - Fix (`fix_volume`): zones on with `amp.desired(zone) is not None` (as today via the new interface).
 
 ## App and tools

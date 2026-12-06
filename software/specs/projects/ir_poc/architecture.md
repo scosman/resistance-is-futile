@@ -317,7 +317,7 @@ The Controller talks to the reconciler through `reconciler.set_desired(zone, Zon
 
 **Stop and standby.** `pause` or `active_end` starts the zone's standby timer (5 min). `resume`/`active_start` cancels it. On expiry, if nothing else needs the zone: repair job (anchor, step back to the last level, select `airplay_input`), then zone off. When the last zone goes off the amp is in standby.
 
-**Record player.** HA switch on → main desired `on`, `input = phono`, level unchanged; Record Volume moves the main level. Switch off, AirPlay start on main, or 4 h auto-off → back to AirPlay handling (input `airplay_input`, then standby repair if nothing is playing).
+**Record player.** HA switch on → main desired `on`, `input = phono`, level unchanged; the Volume slider moves the main level. The record player wins over AirPlay (AirPlay plays on Zone 2 while it is on). Switch off or 4 h auto-off → back to AirPlay handling (input CD; if the AirPlay target is playing, main returns to AirPlay, else standby).
 
 **Nightly reset (04:00).** If every zone is off and no target is active: zones on, settle, repair each, off.
 
@@ -365,13 +365,13 @@ All tests run in the cloud VM with no hardware. `uv run pytest` and `uv run ruff
 | Layer | What | How |
 |---|---|---|
 | Codec | Encode/decode round trip for every code in the table; golden test against the Pronto captures already in `esphome/stereo-ir.yaml` (decoded to the same device/OBC); Denon-K check bytes match Denon's printed bytes | pytest, fixtures copied into `tests/fixtures/` |
-| Curve | AirPlay dB → level: endpoints, mute, rounding to step, clamping, offset; inverse for HA display; Record Volume pct mapping | pytest + hypothesis (monotonic, always within [min, cap]) |
+| Curve | AirPlay dB → level: endpoints, mute, rounding to step, clamping, offset; inverse for HA display; Volume pct mapping | pytest + hypothesis (monotonic, always within [min, cap]) |
 | Config | Both option files load; each validation rule rejects a bad example | pytest |
 | shairport conf | Rendered config per target matches golden files for layouts A and B | pytest, golden files |
 | Metadata parser | Real byte streams (from the 5.6.3 format) split across arbitrary read boundaries; unknown codes ignored; malformed base64 and bad `pvol` → no event | pytest + hypothesis for chunking |
 | LIRC transport | `plan_writes` (presses kept whole, writes within limits, property test that writes replay the timings); `LircTransport` against a fake kernel: writes and gaps, missing device → `IrNotConnected` then reconnect, failure before/after the first write, timeout, cancelled send finishes before the next | pytest, hypothesis |
 | IR driver + reconciler | Against `FakeIrTransport` → `FakeDenonAmp`: stepping, chunking, latest-wins, cancel mid-sequence, two zones interleaved, transmit error → unknown → anchor, settle handling, press gaps never below `press_gap_ms` | pytest-asyncio |
-| Controller scenarios | Injected events and a fake clock: fast and slow start, volume bursts, pause → standby → repair → off, resume cancels, record player on/off/auto-off, AirPlay preempts record, nightly reset skip/run, fix button, restart with saved state, Option 1 offset | pytest-asyncio; after each scenario the fake amp equals the tracked state |
+| Controller scenarios | Injected events and a fake clock: fast and slow start, volume bursts, pause → standby → repair → off, resume cancels, record player on/off/auto-off, record player wins over AirPlay, nightly reset skip/run, fix button, restart with saved state, Option 1 offset | pytest-asyncio; after each scenario the fake amp equals the tracked state |
 | Safety properties | Random event sequences (hypothesis stateful testing) never drive `FakeDenonAmp` above any zone's cap and never jump above max(current, min(-40 dB, cap)) during an anchor | hypothesis |
 | Supervisor | Spawns `tests/fake_shairport.py` (writes scripted items to the FIFO, exits on cue); checks events, restart with backoff, stderr capture, no events from deliberate stops | pytest-asyncio |
 | HA bridge | Discovery payloads (golden), state publish, command handling, retained commands ignored, LWT | fake `MqttClient` |

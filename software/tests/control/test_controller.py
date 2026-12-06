@@ -263,10 +263,10 @@ async def test_record_player_on_off_from_standby(make_crig: MakeRig) -> None:
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
     assert rig.status.record_on
 
-    await rig.command(HaCommand("record_volume", pct=75.0))  # AirPlay -7.5 → main -22.5 dB
+    await rig.command(HaCommand("volume", pct=75.0))  # AirPlay -7.5 → main -22.5 dB
     await rig.settle()
     assert rig.truth(MAIN).level == -45
-    assert rig.status.record_volume_pct == pytest.approx(75.0)
+    assert rig.status.volume_pct == pytest.approx(75.0)
 
     mark = rig.mark()
     await rig.command(RECORD_OFF)
@@ -288,7 +288,7 @@ async def test_airplay_after_a_loud_record_session_starts_at_the_airplay_level(
 ) -> None:
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
-    await rig.command(HaCommand("record_volume", pct=85.0))
+    await rig.command(HaCommand("volume", pct=85.0))
     await rig.settle()
     assert rig.truth(MAIN).level == -33
     await rig.command(RECORD_OFF)
@@ -301,7 +301,7 @@ async def test_airplay_after_a_loud_record_session_starts_at_the_airplay_level(
 
 async def test_idle_slider_is_not_restored_by_the_nightly_repair(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
-    await rig.command(HaCommand("record_volume", pct=85.0))
+    await rig.command(HaCommand("volume", pct=85.0))
     await rig.advance(await hours_to_nightly(rig))
     await rig.settle()
     assert rig.sent()[-1] == ("POWER_OFF", 1)
@@ -316,7 +316,7 @@ async def test_slider_after_record_off_is_not_restored_by_the_repair(make_crig: 
     await rig.command(RECORD_ON)
     await rig.settle()
     await rig.command(RECORD_OFF)  # repair under way
-    await rig.command(HaCommand("record_volume", pct=85.0))
+    await rig.command(HaCommand("volume", pct=85.0))
     await rig.settle()
     assert rig.truth(MAIN) == off(MAIN_MID)
 
@@ -326,7 +326,7 @@ async def test_slider_during_airplay_is_not_restored_by_the_standby_repair(
 ) -> None:
     rig = await started(make_crig)
     await play(rig)
-    await rig.command(HaCommand("record_volume", pct=85.0))
+    await rig.command(HaCommand("volume", pct=85.0))
     await rig.settle()
     await rig.receiver("stereo", "pause")
     await rig.advance(STANDBY_S)
@@ -340,7 +340,7 @@ async def test_slider_during_airplay_is_not_restored_by_the_standby_repair(
 async def test_record_volume_moves_main_while_airplay_plays(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
     await play(rig)
-    await rig.command(HaCommand("record_volume", pct=0.0))
+    await rig.command(HaCommand("volume", pct=0.0))
     await rig.settle()
     assert rig.truth(MAIN).level == -135
     assert rig.truth(ZONE2).level == ZONE2_MID  # the slider controls main only
@@ -351,7 +351,7 @@ async def test_record_volume_moves_main_while_airplay_plays(make_crig: MakeRig) 
 
 async def test_record_volume_while_idle_is_the_next_record_level(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
-    await rig.command(HaCommand("record_volume", pct=75.0))
+    await rig.command(HaCommand("volume", pct=75.0))
     await rig.settle()
     assert rig.sent() == []
     await rig.command(RECORD_ON)
@@ -370,17 +370,21 @@ async def test_record_auto_off(make_crig: MakeRig) -> None:
     assert rig.truth(MAIN) == off(MAIN_MID)
 
 
-async def test_airplay_start_preempts_the_record_player(make_crig: MakeRig) -> None:
+async def test_airplay_start_keeps_the_record_player_on(make_crig: MakeRig) -> None:
+    """The record player wins: AirPlay takes Zone 2 but main stays on Phono."""
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
     await rig.settle()
     await play(rig)
-    assert rig.truth(MAIN) == on(MAIN_MID)
-    assert rig.truth(ZONE2) == on(ZONE2_MID)
+    assert rig.truth(MAIN) == on(MAIN_MID, input="phono")  # main stays on phono
+    assert rig.truth(ZONE2) == on(ZONE2_MID)  # Zone 2 goes to AirPlay
+    assert rig.status.record_on
+    # Auto-off is still running: after 4 h the record player turns off.
+    await rig.advance(4 * 3600)
+    await rig.settle()
     assert not rig.status.record_on
-    assert not rig.statuses[-1].record_on
-    await rig.advance(5 * 3600)  # auto-off was cancelled
-    assert rig.truth(MAIN).on
+    # AirPlay is still playing, so main goes back to AirPlay (CD) on record off.
+    assert rig.truth(MAIN) == on(MAIN_MID)
 
 
 async def test_record_off_while_its_airplay_target_plays_hands_back(make_crig: MakeRig) -> None:
@@ -397,7 +401,8 @@ async def test_record_off_while_its_airplay_target_plays_hands_back(make_crig: M
     assert rig.truth(MAIN) == on(MAIN_MID)
 
 
-async def test_resume_of_a_playing_stream_keeps_the_record_player(make_crig: MakeRig) -> None:
+async def test_resume_keeps_the_record_player(make_crig: MakeRig) -> None:
+    """Both a flush-resume and a pause-resume keep the record player on (it always wins)."""
     rig = await started(make_crig)
     await play(rig)
     await rig.command(RECORD_ON)  # main → phono, Zone 2 stays on AirPlay
@@ -408,12 +413,45 @@ async def test_resume_of_a_playing_stream_keeps_the_record_player(make_crig: Mak
     assert rig.status.record_on
     assert rig.sent_since(mark) == []
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
-    # A real start (after a pause) still preempts it.
+    # A resume after a pause also keeps the record player on.
     await rig.receiver("stereo", "pause")
     await rig.receiver("stereo", "resume")
     await rig.settle()
-    assert not rig.status.record_on
-    assert rig.truth(MAIN) == on(MAIN_MID)
+    assert rig.status.record_on
+    assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
+
+
+async def test_airplay_volume_updates_main_while_record_player_is_on(make_crig: MakeRig) -> None:
+    """One volume: AirPlay volume events set the amp level on main even under the record player,
+    so the HA slider tracks the AirPlay level."""
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    # AirPlay active on Zone 2 (record player holds main).
+    await play(rig)
+    assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
+    # AirPlay volume change: main's level updates too.
+    await rig.receiver("stereo", "volume", DB_LOUDER)
+    await rig.settle()
+    assert rig.truth(MAIN).level == MAIN_LOUDER  # amp volume changed
+    assert rig.truth(MAIN).input == "phono"  # still on phono
+    main = rig.cfg.amp.zones[MAIN]
+    assert rig.status.volume_pct == VolumeCurve.for_zone(main).to_pct(MAIN_LOUDER)
+
+
+async def test_record_off_switches_to_cd_at_once(make_crig: MakeRig) -> None:
+    """Record off with no AirPlay playing: switch to CD and release (standby)."""
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    mark = rig.mark()
+    await rig.command(RECORD_OFF)
+    await rig.settle()
+    # Input goes to CD (AirPlay input) and the zone powers off.
+    sent = rig.sent_since(mark)
+    inputs = [name for name, _n in sent if "INPUT" in name]
+    assert "MAIN_INPUT_cd" in inputs
+    assert not rig.truth(MAIN).on
 
 
 async def test_repeated_record_commands_are_ignored(make_crig: MakeRig) -> None:
@@ -714,7 +752,7 @@ async def test_record_player_on_at_startup_still_moves_with_the_slider(make_crig
         (MAIN, ZoneDesired(True, "phono", MAIN_MID), True),
         (ZONE2, ZoneDesired(False, "cd", ZONE2_MID), False),
     ]
-    await rig.command(HaCommand("record_volume", pct=75.0))
+    await rig.command(HaCommand("volume", pct=75.0))
     await rig.settle()
     assert rig.truth(MAIN) == on(-45, input="phono")
 
@@ -823,11 +861,11 @@ async def test_external_level_is_adopted_clamped(make_crig: MakeRig) -> None:
 
     rig.controller.on_amp_external(MAIN, at_amp(MAIN_LOUDER))
     assert calls == [(MAIN, ZoneDesired(True, "cd", MAIN_LOUDER), True)]
-    assert rig.status.record_volume_pct == VolumeCurve.for_zone(main).to_pct(MAIN_LOUDER)
+    assert rig.status.volume_pct == VolumeCurve.for_zone(main).to_pct(MAIN_LOUDER)
     rig.controller.on_amp_external(MAIN, at_amp(main.cap_level + 10))
     rig.controller.on_amp_external(MAIN, at_amp(main.min_level - 10))
     assert [d.level for _, d, _ in calls] == [MAIN_LOUDER, main.cap_level, main.min_level]
-    assert rig.status.record_volume_pct == 0.0
+    assert rig.status.volume_pct == 0.0
 
     # Adopting sends nothing, and the next event doesn't push it either; Option 1 Zone 2 stays.
     await rig.receiver("stereo", "process_started")
@@ -853,7 +891,7 @@ async def test_external_level_under_the_record_player_moves_record_volume(
     rig.controller.on_amp_external(MAIN, at_amp(-90, input="phono"))
     assert calls == [(MAIN, ZoneDesired(True, "phono", -90), True)]
     main = rig.cfg.amp.zones[MAIN]
-    assert rig.status.record_volume_pct == VolumeCurve.for_zone(main).to_pct(-90)
+    assert rig.status.volume_pct == VolumeCurve.for_zone(main).to_pct(-90)
 
 
 async def test_external_change_on_an_unowned_or_inexact_zone_is_ignored(
@@ -861,9 +899,9 @@ async def test_external_change_on_an_unowned_or_inexact_zone_is_ignored(
 ) -> None:
     rig = await started(make_crig)
     calls = spy_adopt(rig)
-    before = rig.status.record_volume_pct
+    before = rig.status.volume_pct
     rig.controller.on_amp_external(MAIN, at_amp(MAIN_LOUDER))  # idle: no owner
     await play(rig)
     rig.controller.on_amp_external(MAIN, ZoneState(True, "cd", LevelRange(-80, -60)))
     assert calls == []
-    assert rig.status.record_volume_pct == before
+    assert rig.status.volume_pct == before

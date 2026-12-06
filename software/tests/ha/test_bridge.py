@@ -33,7 +33,7 @@ def status(
             }
         ),
         record_on=record_on,
-        record_volume_pct=50.0,
+        volume_pct=50.0,
         playing={"stereo": playing, "outdoor": False},
     )
 
@@ -138,7 +138,7 @@ def test_commands_go_to_the_controller(cfg: Config) -> None:
         HaCommand("fix_volume"),
         HaCommand("record_player", on=True),
         HaCommand("record_player", on=False),
-        HaCommand("record_volume", pct=42.5),
+        HaCommand("volume", pct=42.5),
     ]
 
 

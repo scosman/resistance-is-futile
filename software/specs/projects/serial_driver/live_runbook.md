@@ -89,9 +89,9 @@ Wiring and meter steps: `../../../../PLAN.md` (case-open checklist). Expected fr
    - Play from standby: amp wakes, both zones on, CD, exact levels within ~0.5 s of the settle; Zone 2 = main − 11.5 dB (rounded to whole dB).
    - iPhone volume: big jump (≈30% → 80%) lands as one command per zone; the user reports how fast it feels.
    - Siri "set volume to 50": exact.
-   - Knob up on the amp: HA Record Volume / state follow; no fight; next phone volume press sets an exact level again.
+   - Knob up on the amp: HA Volume / state follow; no fight; next phone volume press sets an exact level again.
    - Remote: Zone 2 off while playing → stays off; input change at the amp → stays.
-   - Record player on/off (HA): input phono, Record Volume slider exact; knob updates the slider.
+   - Record player on/off (HA): input phono, Volume slider exact; knob updates the slider.
    - Pause → 5 min → standby: resume level set, zones off, `PWSTANDBY`; plug shows low power.
    - Resume from standby: wake, settle, audio back.
    - HA Fix: re-read and reassert.

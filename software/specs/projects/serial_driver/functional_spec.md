@@ -58,7 +58,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - The amp's reports (its own messages when something changes, or polling where it doesn't report; see the architecture) update the state: level, zone power, input.
 - The driver never re-sends to undo a change made at the amp. It only sends when the Controller's desired state changes, plus the resync cases below.
-- The Controller adopts an external level change into its level target for that zone, clamped to the curve (at most 100%, i.e. `cap_db`; at least 0%), so the HA Record Volume slider shows it and it is saved. Adopting never sends anything: an amp above the cap stays where the knob put it. The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
+- The Controller adopts an external level change into its level target for that zone, clamped to the curve (at most 100%, i.e. `cap_db`; at least 0%), so the HA Volume slider shows it and it is saved. Adopting never sends anything: an amp above the cap stays where the knob put it. The next AirPlay volume change sets an exact level from the AirPlay volume again (also how a level above the curve's 100% recovers).
 - In Option 1, a knob change on main doesn't move Zone 2 (Zone 2 follows on the next AirPlay change).
 - A zone switched off at the amp stays off until the Controller next turns it on (e.g. the next play after it went to standby). A zone switched on at the amp is left alone (as today).
 
