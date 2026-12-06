@@ -44,7 +44,7 @@ max_space_us = 0               # longer spaces are timed in software; 0 = no lim
 
 [record_player]
 input = "phono"
-zones = ["main"]
+zones = ["main", "zone2"]
 auto_off_h = 4.0
 
 [schedule]

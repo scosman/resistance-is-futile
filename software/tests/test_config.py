@@ -65,7 +65,7 @@ def test_option1_loads() -> None:
     assert stereo.zones == (ZoneId.MAIN, ZoneId.ZONE2) and stereo.zone2_offset_db == -11.5
     assert config.network.address == IPv4Address("192.168.1.37")
     assert config.schedule.nightly_reset == time(4, 0)
-    assert config.record_player.zones == (ZoneId.MAIN,)
+    assert config.record_player.zones == (ZoneId.MAIN, ZoneId.ZONE2)
     assert config.receivers.binary == "/usr/local/bin/shairport-sync"
 
 

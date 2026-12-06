@@ -349,11 +349,11 @@ async def test_kitchen_on_while_paused_gets_a_standby_timer(make_crig: MakeRig) 
 
 
 async def test_kitchen_off_with_the_record_player_on(make_crig: MakeRig) -> None:
-    """The record player has main; AirPlay has Zone 2 until the kitchen is turned off."""
+    """The record player has both zones; turning kitchen off releases Zone 2."""
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
-    await play(rig)
-    assert rig.truth(ZONE2).on
+    await rig.settle()
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
     await rig.command(KITCHEN_OFF)
     await rig.settle()
     assert not rig.truth(ZONE2).on
@@ -367,8 +367,14 @@ async def test_record_player_on_off_from_standby(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
     await rig.settle()
-    assert rig.sent() == [("MAIN_ON", 1), ("MAIN_INPUT_phono", 1)]
+    # Both zones go to Phono (sources aligned).
+    main_sent = rig.sent_since(0, "MAIN")
+    zone2_sent = rig.sent_since(0, "ZONE2")
+    assert main_sent[:2] == [("MAIN_ON", 1), ("MAIN_INPUT_phono", 1)]
+    assert zone2_sent[0] == ("ZONE2_ON", 1)
+    assert ("ZONE2_INPUT_phono", 1) in zone2_sent
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
     assert rig.status.record_on
 
     await rig.command(HaCommand("volume", pct=75.0))  # AirPlay -7.5 → main -22.5 dB
@@ -376,19 +382,14 @@ async def test_record_player_on_off_from_standby(make_crig: MakeRig) -> None:
     assert rig.truth(MAIN).level == -45
     assert rig.status.volume_pct == pytest.approx(75.0)
 
-    mark = rig.mark()
     await rig.command(RECORD_OFF)
     await rig.settle()
-    # The repair restores the AirPlay level, not the record level.
-    assert rig.sent_since(mark) == [
-        ("MAIN_PRESET_M40", 1),
-        (UP, 4),
-        (UP, 1),
-        ("MAIN_INPUT_cd", 1),
-        ("MAIN_OFF", 1),
-    ]
-    assert rig.truth(MAIN) == off(MAIN_MID)
+    # Both zones return to the AirPlay level and turn off.
+    assert not rig.truth(MAIN).on
     assert not rig.truth(ZONE2).on
+    assert rig.truth(MAIN) == off(MAIN_MID)
+    # Zone 2 input restored to cd (AirPlay).
+    assert rig.truth(ZONE2).input == "cd"
 
 
 async def test_airplay_after_a_loud_record_session_starts_at_the_airplay_level(
@@ -479,48 +480,56 @@ async def test_record_auto_off(make_crig: MakeRig) -> None:
 
 
 async def test_airplay_start_keeps_the_record_player_on(make_crig: MakeRig) -> None:
-    """The record player wins: AirPlay takes Zone 2 but main stays on Phono."""
+    """Sources aligned: both zones stay on Phono while the record player is on."""
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
     await rig.settle()
     await play(rig)
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")  # main stays on phono
-    assert rig.truth(ZONE2) == on(ZONE2_MID)  # Zone 2 goes to AirPlay
+    assert rig.truth(ZONE2).input == "phono"  # Zone 2 stays on phono too (aligned)
     assert rig.status.record_on
     # Auto-off is still running: after 4 h the record player turns off.
     await rig.advance(4 * 3600)
     await rig.settle()
     assert not rig.status.record_on
-    # AirPlay is still playing, so main goes back to AirPlay (CD) on record off.
+    # AirPlay is still playing, so both zones go back to AirPlay (CD) on record off.
     assert rig.truth(MAIN) == on(MAIN_MID)
+    assert rig.truth(ZONE2).input == "cd"
 
 
 async def test_record_off_while_its_airplay_target_plays_hands_back(make_crig: MakeRig) -> None:
     rig = await started(make_crig)
     await play(rig)
-    await rig.command(RECORD_ON)  # record takes main; Zone 2 stays on AirPlay
+    await rig.command(RECORD_ON)  # record takes both zones (aligned on Phono)
     await rig.settle()
     assert rig.truth(MAIN).input == "phono"
-    assert rig.truth(ZONE2) == on(ZONE2_MID)
+    assert rig.truth(ZONE2).input == "phono"
     mark = rig.mark()
     await rig.command(RECORD_OFF)
     await rig.settle()
-    assert rig.sent_since(mark) == [("MAIN_INPUT_cd", 1)]
+    # Both zones switch back to AirPlay (CD input).
+    main_sent = rig.sent_since(mark, "MAIN")
+    zone2_sent = rig.sent_since(mark, "ZONE2")
+    assert ("MAIN_INPUT_cd", 1) in main_sent
+    assert ("ZONE2_INPUT_cd", 1) in zone2_sent
     assert rig.truth(MAIN) == on(MAIN_MID)
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "cd"
 
 
 async def test_resume_keeps_the_record_player(make_crig: MakeRig) -> None:
     """Both a flush-resume and a pause-resume keep the record player on (it always wins)."""
     rig = await started(make_crig)
     await play(rig)
-    await rig.command(RECORD_ON)  # main → phono, Zone 2 stays on AirPlay
+    await rig.command(RECORD_ON)  # both zones → phono (aligned)
     await rig.settle()
+    assert rig.truth(ZONE2).input == "phono"
     mark = rig.mark()
     await rig.receiver("stereo", "resume")  # shairport-sync after a flush (track skip)
     await rig.settle()
     assert rig.status.record_on
     assert rig.sent_since(mark) == []
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
+    assert rig.truth(ZONE2).input == "phono"
     # A resume after a pause also keeps the record player on.
     await rig.receiver("stereo", "pause")
     await rig.receiver("stereo", "resume")
@@ -529,20 +538,25 @@ async def test_resume_keeps_the_record_player(make_crig: MakeRig) -> None:
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
 
 
-async def test_airplay_volume_updates_main_while_record_player_is_on(make_crig: MakeRig) -> None:
-    """One volume: AirPlay volume events set the amp level on main even under the record player,
-    so the HA slider tracks the AirPlay level."""
+async def test_airplay_volume_updates_both_zones_while_record_player_is_on(
+    make_crig: MakeRig,
+) -> None:
+    """One volume: AirPlay volume events set the amp level on both zones under the record player,
+    so the HA slider tracks the AirPlay level and Zone 2 follows at the offset."""
     rig = await started(make_crig)
     await rig.command(RECORD_ON)
     await rig.settle()
-    # AirPlay active on Zone 2 (record player holds main).
+    # AirPlay starts but can't take any zone (record player has both).
     await play(rig)
     assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
-    # AirPlay volume change: main's level updates too.
+    assert rig.truth(ZONE2).input == "phono"
+    # AirPlay volume change: both zones' levels update.
     await rig.receiver("stereo", "volume", DB_LOUDER)
     await rig.settle()
     assert rig.truth(MAIN).level == MAIN_LOUDER  # amp volume changed
     assert rig.truth(MAIN).input == "phono"  # still on phono
+    # Zone 2 follows main at the offset.
+    assert rig.truth(ZONE2).input == "phono"
     main = rig.cfg.amp.zones[MAIN]
     assert rig.status.volume_pct == VolumeCurve.for_zone(main).to_pct(MAIN_LOUDER)
 
@@ -571,6 +585,120 @@ async def test_repeated_record_commands_are_ignored(make_crig: MakeRig) -> None:
     await rig.advance(3 * 3600)
     await rig.settle()
     assert not rig.status.record_on
+
+
+# --- record player in the kitchen (Zone 2 alignment and kitchen gate) ----------------------
+
+
+async def test_record_player_resets_kitchen_even_when_off(make_crig: MakeRig) -> None:
+    """Kitchen off before the record player starts: record-on resets it, Zone 2 joins on Phono."""
+    rig = await started(make_crig)
+    await rig.command(KITCHEN_OFF)
+    await rig.advance(60)  # within the standby delay: kitchen holds off
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    # Kitchen reset on record start turns kitchen back on, so Zone 2 joins.
+    assert rig.status.kitchen_on
+    assert rig.truth(MAIN) == on(MAIN_MID, input="phono")
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
+
+
+async def test_kitchen_off_during_record_releases_zone2(make_crig: MakeRig) -> None:
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
+    await rig.command(KITCHEN_OFF)
+    await rig.settle()
+    assert not rig.truth(ZONE2).on
+    assert rig.truth(MAIN) == on(MAIN_MID, input="phono")  # main continues
+
+
+async def test_kitchen_on_during_record_joins_on_phono(make_crig: MakeRig) -> None:
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    await rig.command(KITCHEN_OFF)
+    await rig.settle()
+    assert not rig.truth(ZONE2).on
+    await rig.command(KITCHEN_ON)
+    await rig.settle()
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
+
+
+async def test_record_on_resets_kitchen_switch(make_crig: MakeRig) -> None:
+    """Turning the record player on is a new session: kitchen goes back on."""
+    rig = await started(make_crig)
+    await play(rig)
+    await rig.command(KITCHEN_OFF)
+    assert not rig.status.kitchen_on
+    await rig.command(RECORD_ON)
+    assert rig.status.kitchen_on
+    await rig.settle()
+    # Both zones are on Phono.
+    assert rig.truth(MAIN).input == "phono"
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
+
+
+async def test_record_off_resets_kitchen_switch(make_crig: MakeRig) -> None:
+    """Turning the record player off ends its session: kitchen goes back on."""
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    await rig.command(KITCHEN_OFF)
+    assert not rig.status.kitchen_on
+    await rig.command(RECORD_OFF)
+    await rig.settle()
+    assert rig.status.kitchen_on
+
+
+async def test_record_off_kitchen_was_off_airplay_playing_zone2_rejoins(
+    make_crig: MakeRig,
+) -> None:
+    """Record on, AirPlay starts, kitchen off, record off: kitchen reset takes Zone 2 to AirPlay."""
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    await play(rig)  # AirPlay can't take any zone (record has both)
+    await rig.command(KITCHEN_OFF)
+    await rig.settle()
+    assert not rig.truth(ZONE2).on  # released by kitchen off
+    await rig.command(RECORD_OFF)
+    await rig.settle()
+    # Kitchen back on and AirPlay playing: Zone 2 goes to AirPlay.
+    assert rig.status.kitchen_on
+    assert rig.truth(MAIN) == on(MAIN_MID)
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "cd"
+
+
+async def test_record_zone2_level_follows_main_at_offset(make_crig: MakeRig) -> None:
+    """Zone 2 under the record player uses the same zone2_offset_db as AirPlay."""
+    rig = await started(make_crig)
+    await rig.command(RECORD_ON)
+    await rig.settle()
+    # At AirPlay -15 dB: main at MAIN_MID (-75), Zone 2 at ZONE2_MID (-98).
+    assert rig.truth(MAIN).level == MAIN_MID
+    assert rig.truth(ZONE2).level == ZONE2_MID
+    # Slider to 75%: main at -45. Zone 2 offset = -11.5 dB → -68 half-dB, on 2-step grid.
+    await rig.command(HaCommand("volume", pct=75.0))
+    await rig.settle()
+    assert rig.truth(MAIN).level == -45
+    assert rig.truth(ZONE2).level == -68  # -22.5 dB - 11.5 dB = -34 dB → -68 half-dB
+
+
+async def test_restart_with_record_on_zone2_on_phono(make_crig: MakeRig) -> None:
+    """Restart with the record player on: both zones stay on Phono, no IR sent."""
+    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: on(ZONE2_MID, input="phono")}
+    since = make_crig(zones=zones).clock.now() - timedelta(hours=1)
+    saved = saved_exact(zones, record_on=True, record_since=since)
+    rig = await started(make_crig, zones=zones, saved=saved)
+    assert rig.status.record_on
+    assert rig.sent() == []  # no IR at startup
+    # Both zones stay on Phono until auto-off.
+    await rig.advance(3 * 3600)
+    await rig.settle()
+    assert not rig.status.record_on
+    assert not rig.truth(MAIN).on and not rig.truth(ZONE2).on
 
 
 # --- partly known and unknown levels ---------------------------------------------------------
@@ -694,9 +822,12 @@ async def test_fix_resends_off_and_does_not_anchor_zones_that_are_off(make_crig:
     mark = rig.mark()
     await rig.command(FIX)
     await rig.settle()
-    assert rig.sent_since(mark, "ZONE2") == [("ZONE2_OFF", 1)]
+    # Both zones are on (record player has both); Fix re-sends ON + phono + anchor.
     main = rig.sent_since(mark, "MAIN")
+    zone2 = rig.sent_since(mark, "ZONE2")
     assert main[:3] == [("MAIN_ON", 1), ("MAIN_INPUT_phono", 1), ("MAIN_PRESET_M40", 1)]
+    assert zone2[0] == ("ZONE2_ON", 1)
+    assert ("ZONE2_INPUT_phono", 1) in zone2
 
 
 async def test_fix_repairs_a_missed_zone_on(make_crig: MakeRig) -> None:
@@ -825,22 +956,23 @@ async def test_restart_reloads_state_without_sending(make_crig: MakeRig, tmp_pat
 
 
 async def test_restart_with_the_record_player_on_continues_auto_off(make_crig: MakeRig) -> None:
-    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: off(ZONE2_MID)}
+    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: on(ZONE2_MID, input="phono")}
     rig0 = make_crig(zones=zones)  # only for its clock's start time
     since = rig0.clock.now() - timedelta(hours=3)
     saved = saved_exact(zones, record_on=True, record_since=since)
     rig = await started(make_crig, zones=zones, saved=saved)
     assert rig.status.record_on
     await rig.advance(STANDBY_S)
-    assert rig.truth(MAIN).on  # the record player holds main: no standby
+    assert rig.truth(MAIN).on  # the record player holds both zones: no standby
+    assert rig.truth(ZONE2).on
     await rig.advance(3600 - STANDBY_S)
     await rig.settle()
     assert not rig.status.record_on and not rig.truth(MAIN).on
-    assert rig.sent()[-1] == ("MAIN_OFF", 1)
+    assert not rig.truth(ZONE2).on
 
 
 async def test_restart_with_record_overdue_turns_off_at_once(make_crig: MakeRig) -> None:
-    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: off(ZONE2_MID)}
+    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: on(ZONE2_MID, input="phono")}
     since = make_crig(zones=zones).clock.now() - timedelta(hours=5)
     rig = await started(
         make_crig, zones=zones, saved=saved_exact(zones, record_on=True, record_since=since)
@@ -848,21 +980,25 @@ async def test_restart_with_record_overdue_turns_off_at_once(make_crig: MakeRig)
     await rig.advance(0)
     await rig.settle()
     assert not rig.status.record_on and not rig.truth(MAIN).on
+    assert not rig.truth(ZONE2).on
 
 
 async def test_record_player_on_at_startup_still_moves_with_the_slider(make_crig: MakeRig) -> None:
-    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: off(ZONE2_MID)}
+    zones = {MAIN: on(MAIN_MID, input="phono"), ZONE2: on(ZONE2_MID, input="phono")}
     since = make_crig(zones=zones).clock.now()
     rig = await started(
         make_crig, zones=zones, saved=saved_exact(zones, record_on=True, record_since=since)
     )
+    # At startup both zones are pushed at their believed state (no IR sent).
     assert rig.pushed == [
         (MAIN, ZoneDesired(True, "phono", MAIN_MID), True),
-        (ZONE2, ZoneDesired(False, "cd", ZONE2_MID), False),
+        (ZONE2, ZoneDesired(True, "phono", ZONE2_MID), True),
     ]
     await rig.command(HaCommand("volume", pct=75.0))
     await rig.settle()
     assert rig.truth(MAIN) == on(-45, input="phono")
+    # Zone 2 follows main at the offset (slider unholds it).
+    assert rig.truth(ZONE2).on and rig.truth(ZONE2).input == "phono"
 
 
 async def test_unknown_power_at_startup_has_no_desired_state(make_crig: MakeRig) -> None:

@@ -135,13 +135,23 @@ async def test_restart_with_the_record_player_on_adopts_the_knob_into_the_held_z
     curve = VolumeCurve.for_zone(stack.cfg.amp.zones[MAIN])
     assert stack.controller.status.volume_pct == curve.to_pct(dbl(-45.0))
 
-    # The Volume slider takes the zone: now phono is sent.
+    # The Volume slider takes the zone: now phono is sent.  Zone 2 is also unholded
+    # (record-player zone) and gets turned on at the offset level.
     await stack.post(HaCommand("volume", pct=curve.to_pct(dbl(-45.0))))
-    assert amp.sets_since(mark) == ["SIPHONO"]
+    assert amp.sets_since(mark) == ["SIPHONO", "Z2ON", "Z2PHONO", "Z223"]
 
-    # Record player off: resume level (no AirPlay volume known: the level target), off, standby.
+    # Record player off: both zones off (Zone 2 resumes at the saved level first), standby.
     await stack.post(HaCommand("record_player", on=False))
-    assert amp.sets_since(mark) == ["SIPHONO", "ZMOFF", "PWSTANDBY"]
+    assert amp.sets_since(mark) == [
+        "SIPHONO",
+        "Z2ON",
+        "Z2PHONO",
+        "Z223",
+        "ZMOFF",
+        "Z220",
+        "Z2OFF",
+        "PWSTANDBY",
+    ]
 
 
 async def test_adopting_into_a_held_zone_with_nothing_pushed_only_moves_the_level_target(
@@ -191,7 +201,7 @@ async def test_a_session_on_one_zone_after_a_restart_in_standby_ends_in_standby(
     stack = await make_stack(zones=zones((True, "CD", -50.0), (True, "CD", -50.0))).start()
     amp = stack.amp_rig
     await stack.post(HaCommand("record_player", on=True))
-    assert not amp.model.on(ZONE2)  # the wake brought it back; switched off again
+    assert amp.model.on(ZONE2)  # record player now takes Zone 2 too
     await stack.post(HaCommand("record_player", on=False))
     await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
     await stack.settle()

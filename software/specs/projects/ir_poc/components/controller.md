@@ -161,13 +161,13 @@ class ControllerState:
 
 A zone has at most one owner. It is on while it has an owner, or while its standby repair hasn't finished.
 
-- `active_start` or `resume` for target T: T takes every zone in `T.zones` **that is not held by the record player** and **not blocked by the Kitchen Speakers switch** (the record player and the kitchen switch both win). Cancels those zones' standby timers. If the record player is on main, main stays on Phono and T drives only Zone 2.
+- `active_start` or `resume` for target T: T takes every zone in `T.zones` **that is not held by the record player** and **not blocked by the Kitchen Speakers switch** (the record player and the kitchen switch both win). Cancels those zones' standby timers. If the record player is on, its zones stay on Phono and T drives none of them (sources are always aligned).
 - `pause` or `active_end` for T (also `process_exited`): T stays owner but is not playing; start the zones' standby timers (`standby_delay_s`).
-- Record switch on: record takes `record_player.zones` (main), preempting any AirPlay owner there. Starts the auto-off timer (`auto_off_h`, measured from `record_since`, which is persisted, so a restart doesn't extend it).
+- Record switch on: record takes `record_player.zones` (main + zone2), preempting any AirPlay owner there. Zone 2 is subject to the Kitchen Speakers switch (skipped when it is off). Starts the auto-off timer (`auto_off_h`, measured from `record_since`, which is persisted, so a restart doesn't extend it). Sources are always aligned: when both zones are on, they play the same source (Phono under the record player, AirPlay input under AirPlay).
 - Record switch off, or auto-off: record releases its zones. A zone with an active, playing AirPlay target is re-owned by it (input switches to CD at once); otherwise the zone is released (standby).
-- Kitchen Speakers switch off: if AirPlay owns Zone 2, it is released at once. While off, AirPlay starts/resumes don't take Zone 2.
-- Kitchen Speakers switch on (while the driving target is active): Zone 2 joins (if paused, with a standby timer). If the target is not active, Zone 2 joins on the next start.
-- Session end: the switch goes back on when Zone 2's driving target hasn't played for `standby_delay_s` (the `session_end` timer, same delay as standby). Turned off while idle, it holds for an AirPlay start within that delay.
+- Kitchen Speakers switch off: if AirPlay or the record player owns Zone 2, it is released at once. While off, neither AirPlay starts/resumes nor the record player take Zone 2.
+- Kitchen Speakers switch on: if the record player is on and Zone 2 has no owner, the record player takes Zone 2 (Phono at the offset level). Otherwise, if the driving AirPlay target is active, Zone 2 joins (if paused, with a standby timer). If neither is active, Zone 2 joins on the next start.
+- Session reset: the record player switching on or off starts a new session and turns the Kitchen Speakers switch back on. The AirPlay session-end rule (on again after `standby_delay_s` with no AirPlay playing) also resets it.
 - One volume: AirPlay volume events update `last_level[main]` even while the record player owns main, so the HA Volume slider always tracks the AirPlay level and the amp volume changes.
 - Release to a standby repair (standby expiry, record off): `last_level[zone]` is first set to the driving target's AirPlay level when known, so the repair restores the AirPlay resume level (Power On Level = Last).
 
@@ -177,7 +177,9 @@ A zone has at most one owner. It is on while it has an owner, or while its stand
 owner == "airplay:T":   on, input = zone.airplay_input,
                         level = curve(T.airplay_db)            (main, or the only zone)
                               = offset(main level, zone2_offset_db)  (Zone 2 in Option 1)
-owner == "record":      on, input = record_player.input, level = last_level[main]
+owner == "record":      on, input = record_player.input,
+                        level = last_level[main]                       (main)
+                              = offset(main level, zone2_offset_db)    (Zone 2, same as AirPlay)
                         (Volume pct → curve.from_pct → new last_level)
 owner is None:          off (also while a repair is pending: the repair powers the zone
                         on and off itself), input/level = airplay_input / last_level
