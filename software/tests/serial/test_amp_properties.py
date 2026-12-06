@@ -118,7 +118,7 @@ class Scenario:
                 await rig.advance(0.3)
             rig.model.mains(True)
             rig.link.replug()
-            rig.model.standby_silent = False  # so an amp left unanswering in standby recovers
+            rig.model.standby_silent = False  # ensure recovery from standby
             await rig.settle(limit_s=3600)
             done = [job for job, outcome in rig.jobs if outcome == "done"]
             for step, job in self.fixes:

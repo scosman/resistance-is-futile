@@ -107,7 +107,8 @@ async def test_restart_in_standby_pushes_nothing(make_stack: Callable[..., Stack
     assert stack.amp_rig.sent() == ["PW?"]
     assert stack.amp_rig.amp.desired(MAIN) is None
     await stack.amp_rig.advance(stack.cfg.schedule.standby_delay_s + 1)
-    assert stack.amp_rig.sent() == ["PW?"]
+    # Only PW? queries (the initial read + keepalives in standby): nothing else pushed.
+    assert all(cmd == "PW?" for cmd in stack.amp_rig.sent())
 
 
 async def test_restart_with_the_record_player_on_adopts_the_knob_into_the_held_zone(

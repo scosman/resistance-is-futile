@@ -31,7 +31,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 ### Startup
 
 - Open the port and read the amp's full state: power, main zone on/off, main level, main input, Zone 2 on/off, Zone 2 level, Zone 2 input.
-- No reply to `PW?` at startup means standby (it can't answer then) or no power; either way the driver treats the amp as in standby with zone levels and inputs unknown, and reads them after the next wake. The link counts as connected while the port is open; "Amp connected" goes off only when a wake gets no reply (below).
+- The amp answers `PW?` in standby with `PWSTANDBY` (measured live with the R118 strap). No reply at startup means no power or a link problem; the driver marks the amp absent and polls until it answers. `PWSTANDBY` → connected, standby with zone levels and inputs unknown, read after the next wake.
 - Nothing is sent until the Controller asks (same as today: zones are held until something takes or releases them). Because the state is read, the slow "state unknown" path is gone: a held zone always starts with desired = what the amp reports.
 - Saved amp state from `.state/` is ignored under serial (the amp is the source of truth). Policy state (last levels, AirPlay volumes, record player) still restores.
 
@@ -47,7 +47,7 @@ Control the AVR-888 over its UART (CX901, 9600 8N1, the Denon ASCII protocol) in
 
 - Zone on: main and Zone 2 independently, from standby or with the other zone on. From standby the driver sends `PWON` first, then waits the settle before any other command (the protocol document asks for 4 s after `PWON`; `amp.serial.settle_s`, default 6.5: on the bench the amp ignored sets until 6.1 s after `PWON`). With the amp already on, a zone on is immediate.
 - Zone off: per zone (`ZMOFF`, `Z2OFF`). When the last zone goes off the driver sends `PWSTANDBY` (a zone off alone leaves the chassis on, per field reports on the 2308), unless the amp already reports standby.
-- In standby the amp's transmit line is held low (service manual pin table), so it can hear `PWON` but can't answer until it wakes. Under serial, "no replies while the amp reports standby" is normal, not a link failure: the driver knows the amp is in standby from the last `PWSTANDBY` it saw or sent.
+- The amp answers `PW?` in standby with `PWSTANDBY`, so the driver can poll it in standby (a keepalive `PW?`). No reply to `PW?` in standby means the amp lost power (mains off, cable issue), not that it's in standby.
 - Before a zone goes off, the driver sets it to its desired (resume) level, so the next power-on (Power On Level = Last) never starts loud. One command, invisible to the user. This replaces the IR "standby repair".
 
 ### Inputs

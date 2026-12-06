@@ -314,7 +314,7 @@ async def check_serial(
             CheckResult(
                 "amp answers PW?",
                 "warn",
-                "no reply: amp in standby (can't answer), unplugged, or TX/RX swapped",
+                "no reply: no power, unplugged, or TX/RX swapped",
             )
         )
     else:

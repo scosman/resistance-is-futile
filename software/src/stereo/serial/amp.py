@@ -10,10 +10,10 @@ One command in flight, at least `min_gap_ms` apart, nothing but `PWON`/`PW?` wit
 of a `PWON`. A set is confirmed by the amp's matching line; without one, a query decides
 whether to resend (old Denons ignore bad commands silently).
 
-The amp can't answer in standby (its TX line is held low), so silence then is normal: the link
-counts as connected while the port is open. Silence when the amp should answer (after a `PWON`,
-or a query while it's on) means it isn't there (mains off, cable off the board): the state is
-unknown and "Amp connected" goes off until it answers again.
+The amp answers `PW?` in standby (with `PWSTANDBY`), so the driver can poll it in standby
+the same way as when on (a keepalive `PW?`). Silence when the amp should answer (in standby,
+after a `PWON`, or while it's on) means it isn't there (mains off, cable off the board): the
+state is unknown and "Amp connected" goes off until it answers again.
 """
 
 import asyncio
@@ -150,6 +150,9 @@ class SerialAmp:
         """Each zone's last reported power, kept while the state is unknown (link down, amp
         not answering)."""
         self._link_up = False
+        self._link_fresh = False
+        """True after a link up, cleared in `_read_all`: the first command after a link
+        up can be lost (a partial line from the plug), so `PW?` is retried once."""
         self._absent = False
         self._unreachable_since: float | None = None
         self._reported_connected = False
@@ -285,7 +288,7 @@ class SerialAmp:
             if await self._maybe_standby():
                 return None
         keepalive_at = None
-        if self._amp_power is True:
+        if self._amp_power is not None:  # on or standby
             keepalive_at = self._last_rx + self._s.keepalive_s
             if self._clock.monotonic() >= keepalive_at:
                 await self._keepalive()
@@ -481,8 +484,9 @@ class SerialAmp:
             return False
         if any(z.on is not False for z in self._state.zones.values()):
             return False  # a zone switched on at the amp (or held) is left alone
+        log.info("sending PWSTANDBY")
         if not await self._command(protocol.encode_power(False), _is_power):
-            # In standby the amp can't answer: silence is what standby looks like.
+            # The echo may be lost as the amp enters standby; treat it as done.
             self._apply_power(False)
         return True
 
@@ -495,10 +499,12 @@ class SerialAmp:
             w.wake_off = w.on.want is not True and self._last_on[zone] is False
         self._begin_collect()
         try:
+            log.info("sending PWON")
             await self._command(protocol.encode_power(True), _is_power)
             sent_at = self._last_tx
             self._ready_at = sent_at + self._s.settle_s
             self._set_state(dataclasses.replace(self._state, ready_at=self._ready_at))
+            log.info("settle", extra={"seconds": self._s.settle_s})
             await self._sleep_until(self._ready_at)
             if self._last_rx < sent_at and not await self._command(None, lambda m: True):
                 self._amp_absent("no reply to PWON")
@@ -511,15 +517,19 @@ class SerialAmp:
         """The full state: `PW?`, then (if on) `ZM?`, `MV?`, `SI?` and `Z2?`."""
         self._read_pending = False
         await self._sleep_until(self._ready_at)
-        was_on = self._amp_power is True
+        fresh = self._link_fresh
+        self._link_fresh = False
         self._begin_collect()
         try:
-            if not await self._command(protocol.encode_query("PW"), _is_power):
-                if was_on:
-                    self._amp_absent("no reply to PW?")
-                    return
-                log.info("no reply to PW?: the amp is in standby (or has no power)")
-                self._standby_unknown()
+            got_pw = bool(await self._command(protocol.encode_query("PW"), _is_power))
+            if not got_pw and fresh:
+                # After a link up the first command can be lost (a partial line
+                # the plug may leave in the amp's buffer); retry once.
+                got_pw = bool(await self._command(protocol.encode_query("PW"), _is_power))
+            if not got_pw:
+                # The amp answers PW? in standby (PWSTANDBY), so no reply means
+                # it isn't there (mains off, cable issue).
+                self._amp_absent("no reply to PW?")
                 return
             if not self._amp_power:
                 self._standby_unknown()
@@ -560,18 +570,18 @@ class SerialAmp:
             self._unreachable_since = self._clock.monotonic()
         for zone, w in self._want.items():
             if w.on.want is True and self._last_on[zone] is True:
-                # After a mains cut the amp comes back in standby, where it can't answer
-                # `PW?`: the zone's power is asked again, so the poll is a wake (a `PWON` the
-                # amp only echoes if it never went away). Its input and level aren't: the amp
-                # keeps them, and re-sending them would undo a change made at the amp.
+                # After a mains cut the amp comes back in standby: the zone's power is
+                # asked again, so the absent poll is a wake (`PWON`, which the amp only
+                # echoes if it never went away). Its input and level aren't: the amp keeps
+                # them, and re-sending them would undo a change made at the amp.
                 w.on.done = None
         self._amp_power = None
         self._set_state(self._unknown_state())
         self._update_connection()
 
     async def _absent_poll(self) -> None:
-        """Every 5 s: a wake if a zone wants on (the amp may be in standby, where it can't
-        answer), else `PW?`. Any line ends this (`_on_line`)."""
+        """Every 5 s: a wake if a zone wants on (the amp may be in standby after a mains
+        cut), else `PW?`. Any line ends this (`_on_line`)."""
         await self._sleep_until(self._last_poll + ABSENT_POLL_S)
         self._last_poll = self._clock.monotonic()
         if any(w.on.want is True and w.on.pending for w in self._want.values()):
@@ -742,6 +752,7 @@ class SerialAmp:
         if up:
             log.info("serial link up")
             self._unreachable_since = None
+            self._link_fresh = True
             self._read_pending = True
         else:
             log.info("serial link down")

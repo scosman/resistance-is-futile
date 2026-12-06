@@ -1,9 +1,10 @@
 """`FakeDenon`: a model AVR-888 on the serial protocol, with an in-process link and a pty.
 
 The model answers queries, applies and echoes sets, wakes from standby on `PWON` with a burst
-of lines and then ignores commands for the settle time, and is silent in standby (the amp holds
-its TX line low there). `FakeLink` delivers its lines through the clock (virtual time in
-tests); `serve_pty` puts it on the far end of a real pty so `DenonLink` can open it.
+of lines and then answers queries but ignores sets for the settle time, and answers `PW?` in
+standby with `PWSTANDBY` (measured live with the R118 strap). `FakeLink` delivers its lines
+through the clock (virtual time in tests); `serve_pty` puts it on the far end of a real pty so
+`DenonLink` can open it.
 """
 
 import asyncio
@@ -46,7 +47,7 @@ class FakeDenon:
         *,
         settle_s: float = 4.0,
         echo_sets: bool = True,
-        standby_silent: bool = True,
+        standby_silent: bool = False,
         ignore: Callable[[str], bool] = lambda cmd: False,
         power: bool = False,
         zones: Mapping[ZoneId, FakeZone] | None = None,
@@ -90,7 +91,12 @@ class FakeDenon:
                 return ["PWSTANDBY"]
             return []
         if self._clock.monotonic() < self._awake_at:
-            return []  # settling after PWON: commands are ignored
+            # Settling after PWON: queries are answered but sets are ignored (the
+            # real amp answers queries from ~0.2 s after PWON but ignores sets until
+            # ~6.1 s).
+            if cmd.endswith("?"):
+                return self._command(cmd)
+            return []
         return self._command(cmd)
 
     def _command(self, cmd: str) -> list[str]:
