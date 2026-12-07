@@ -173,7 +173,7 @@ async def test_serial_amp_over_a_pty(tmp_path: Path) -> None:
     try:
         async with asyncio.timeout(5):
             await amp.wait_idle()
-        assert model.received == ["PW?", "ZM?", "MV?", "SI?", "Z2?"]
+        assert model.received == ["PW?", "ZM?", "MV?", "SI?", "MS?", "Z2?"]
         assert amp.state.zones[MAIN].input == "dvd"
         amp.set_desired(MAIN, on("cd", -40.0), playing=True)
         async with asyncio.timeout(5):

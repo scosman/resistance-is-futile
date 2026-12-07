@@ -140,6 +140,21 @@
   "state_topic": "stereo/main/input",
   "unique_id": "stereo_main_input"
  },
+ "homeassistant/sensor/stereo/main_surround/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over IR",
+   "name": "Stereo"
+  },
+  "name": "Main surround mode",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/main/surround",
+  "unique_id": "stereo_main_surround"
+ },
  "homeassistant/sensor/stereo/main_volume/config": {
   "availability_topic": "stereo/status",
   "device": {

@@ -211,6 +211,19 @@ def test_input_change_recalls_the_inputs_mode() -> None:
     assert amp.feed("Z2PHONO") == ["Z2PHONO"]  # Zone 2 has no surround mode
 
 
+def test_input_change_with_main_off_sends_no_mode_lines() -> None:
+    # Chassis on for Zone 2, main off: assumed like the mode sets (ignored with main off).
+    amp = in_7ch()
+    amp.feed("ZMOFF")
+    assert amp.feed("SIPHONO") == ["SIPHONO"]
+    lines: list[str] = []
+    amp.listen(lines.append)
+    amp.remote_input(MAIN, "dvd")
+    assert lines == ["SIDVD"]
+    amp.feed("ZMON")
+    assert amp.feed("MS?") == ["MS5CH STEREO"]  # DVD's own mode, recalled
+
+
 def test_channel_levels_are_kept_per_mode() -> None:
     amp = in_7ch()
     assert amp.feed("CVSL 44") == ["CVSL 44"]

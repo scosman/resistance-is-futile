@@ -100,6 +100,7 @@ class ControllerMachine(RuleBasedStateMachine):
                 ]
             ),
             st.floats(0, 100).map(lambda pct: HaCommand("volume", pct=pct)),
+            st.floats(0, 100).map(lambda pct: HaCommand("zone2_volume", pct=pct)),
         )
     )
     def command(self, cmd: HaCommand) -> None:

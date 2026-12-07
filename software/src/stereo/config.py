@@ -510,6 +510,14 @@ class Config(_Model):
         """The target that drives `zone`, if any."""
         return next((t for t in self.targets if zone in t.zones), None)
 
+    @property
+    def zone2_volume_slider(self) -> bool:
+        """HA's "Outdoor volume" slider sets Zone 2's level: only when Zone 2 has a target of its
+        own (all_denon.toml: "Outdoor Speakers"). Not when a target drives both zones (Option 1:
+        Zone 2 is the kitchen and follows main at an offset)."""
+        owner = self.zone_owner(ZoneId.ZONE2)
+        return owner is not None and tuple(owner.zones) == (ZoneId.ZONE2,)
+
 
 def _check_unique(
     problems: list[tuple[str, str]], targets: tuple[TargetConfig, ...], field: str

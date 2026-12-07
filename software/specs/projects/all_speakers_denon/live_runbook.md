@@ -50,10 +50,12 @@ The service stays stopped (no AirPlay now; D6). Claude sends each command as the
 runuser -u stereo -- stereo serial send "<CMD>"
 ```
 
+`send` prints every line for 500 ms; for a mode change (`MS…`) add `--wait-ms 5000` so the new mode's line and the `CV…` burst are caught with their times (`send --wait-ms 5000 "MS7CH STEREO"`).
+
 1. State: `stereo serial query`, then `send "MS?"`.
 2. The user puts a record on (the turntable switch; the HA Record Player switch does nothing while the service is stopped). Claude: `PWON` (if in standby), `ZMON`, `SIPHONO`, then a safe level (`MV45` = -35 dB; louder only if the user asks).
-3. `send "MS7CH STEREO"`. Record every reply line and its time (expect `MSSTEREO` first, then `MS5CH STEREO`, then the `CV…` burst). The user: JBLs and kitchen both play? Center/sub silent (none wired)?
-4. **Mode-change gap** (the main risk): `send "MSSTEREO"`, 10 s, `send "MS7CH STEREO"`, 10 s; twice. The user reports for each direction: the silence length (count or phone stopwatch), any click or pop, a level jump on the JBLs. Gate: if the gap is unacceptable to the user, stop here, decide with the user (rollback: rewire, `STEREO_CONFIG=config/live.toml`).
+3. `send --wait-ms 5000 "MS7CH STEREO"`. Record every reply line and its time (expect `MSSTEREO` first, then `MS5CH STEREO`, then the `CV…` burst). The user: JBLs and kitchen both play? Center/sub silent (none wired)?
+4. **Mode-change gap** (the main risk): `send --wait-ms 5000 "MSSTEREO"`, 10 s, `send --wait-ms 5000 "MS7CH STEREO"`, 10 s; twice. The user reports for each direction: the silence length (count or phone stopwatch), any click or pop, a level jump on the JBLs. Gate: if the gap is unacceptable to the user, stop here, decide with the user (rollback: rewire, `STEREO_CONFIG=config/live.toml`).
 5. **Kitchen trim** (in 5CH STEREO): `send "CV?"` (record all channels), `send "CVSL 44"`, `send "CVSR 44"` (-6 dB). The user walks between the rooms; adjust in 1 dB steps (`43` = -7, `45` = -5, `445` = -5.5) until the user is happy. Also `send "PSROOM EQ: ?"`, then `send "PSROOM EQ:OFF"`; the user compares.
 6. **Per-mode independence:** `send "MSSTEREO"`, `send "CV?"` (FL/FR as before, SL/SR not used), `send "PSROOM EQ: ?"` (STEREO's own); `send "MS7CH STEREO"`, `send "CV?"` (the trim is back).
 7. **Per-input check:** `send "SIDVD"`, `send "MS?"` (DVD's own mode), `send "MS7CH STEREO"`, `send "CV?"` → SL/SR = the trim (levels are per mode, not per input). `send "SIPHONO"`, `send "MS?"` → 5CH STEREO (Phono remembers its mode).
@@ -62,22 +64,24 @@ runuser -u stereo -- stereo serial send "<CMD>"
 
 ## Part C: the service, from the phone and HA
 
-The user has the phone (AirPlay, Home app) and HA (Kitchen Speakers switch, "Main surround mode", Zone 2 sensors, Fix button). Claude watches:
+The user has the phone (AirPlay, Home app) and HA (Kitchen Speakers switch, "Main surround mode", Zone 2 sensors, "Outdoor volume" slider, Fix button). Claude watches:
 
 ```sh
 timeout 600 journalctl -u stereo -f -n 0 --no-pager -o short-precise | grep --line-buffered -vE "httpx|realtime|metadata buffer|stream type|output format|source format"
 ```
 
-1. **Stereo:** play to "Stereo". Expect: main on, DVD, "Main surround mode" = 5CH STEREO, JBLs + kitchen; the amp's display shows a digital (PCM) signal. No `surround mode` send at start (the amp was left in 5CH STEREO on DVD). Phone volume moves main; HA Volume slider too.
-2. **Kitchen switch:** off while playing → `surround mode STEREO reason switch`, kitchen silent, JBLs same level; on → back. Pause, resume: the switch keeps its state within the session.
-3. **Outdoor, with Stereo playing:** play to "Outdoor Speakers" (an AirPlay group with Stereo, then different music). Expect: Zone 2 on, CD, level from the outdoor slider; main untouched. The user checks the outdoor level; slider to 100% → Zone 2 at the cap (-12 dB). Tune the cap with the user (note the value; it goes in the config at the end).
+The service's lines for this test (INFO; the serial commands themselves are DEBUG, not in the journal): `stereo.serial surround mode zone=main mode=<mode> reason=<switch|input|power-on|park|fix>` for each mode it sends, `stereo.serial amp settings mode=<mode> sent=[…]` per mode in Fix, `sending PWON` / `sending PWSTANDBY`, `stereo.control zone owner zone=<zone> owner=<owner>`, and `amp state read state=main=on,dvd,-40.0dB,5CH STEREO …` after each full read. Warnings to look for: `set not confirmed`, `channel level not confirmed`, `room eq not confirmed`.
+
+1. **Stereo:** play to "Stereo". Expect: main on, DVD, "Main surround mode" = 5CH STEREO, JBLs + kitchen; the amp's display shows a digital (PCM) signal. No `surround mode` line at start (the amp was left in 5CH STEREO on DVD). Phone volume moves main; HA Volume slider too.
+2. **Kitchen switch:** off while playing → `surround mode zone=main mode=STEREO reason=switch`, kitchen silent, JBLs same level; on → back. Pause, resume: the switch keeps its state within the session.
+3. **Outdoor, with Stereo playing:** play to "Outdoor Speakers" (an AirPlay group with Stereo, then different music). Expect: Zone 2 on, CD, level from the outdoor AirPlay slider; main untouched. The user checks the outdoor level; AirPlay slider to 100% → Zone 2 at the cap (-12 dB). Tune the cap with the user (note the value; it goes in the config at the end). Then the HA **"Outdoor volume"** slider: it shows the AirPlay level, moving it moves Zone 2 (the "Zone 2 volume" sensor) and not main; the next outdoor AirPlay volume change takes over again.
 4. **Outdoor stop:** stop the outdoor stream. The 5 min Zone 2 standby runs while steps 5–6 go on.
-5. **Record player:** turntable on (Record Player on through the HA automation) → main on Phono, `MS?` read after the input change, a mode set only if Phono's mode differs; kitchen plays. Kitchen switch off/on with the record. Turntable off → main back to Stereo (if playing).
-6. **Fix:** press "Fix stereo volume" while Stereo plays. Expect `amp settings` lines for STEREO and 7CH STEREO (only the values that differ are sent; after Part B, probably none), two short gaps if the mode had to change, end in the desired mode.
+5. **Record player:** turntable on (Record Player on through the HA automation) → main on Phono; the service reads the mode after the input change and sends one only if Phono's differs (then `surround mode … reason=input`; after Part B 7, none); kitchen plays. Kitchen switch off/on with the record. Turntable off → main back to Stereo (if playing).
+6. **Fix:** press "Fix stereo volume" while Stereo plays. Expect `surround mode … reason=fix` and `amp settings` lines for STEREO, then for 7CH STEREO (only the values that differ are sent: `sent=[]` after Part B, probably), two short gaps (Fix passes through the other mode), and it ends in the desired mode ("Main surround mode" 5CH STEREO).
 7. Check step 4: Zone 2 off ~5 min after the outdoor stop (`zone2` off in HA), main still on.
-8. **Park:** Kitchen switch off, then stop Stereo. After 5 min: `surround mode 7CH STEREO reason park` **before** main goes off, then standby (`sending PWSTANDBY`). The Kitchen switch is back on (session end).
-9. **Clean start:** play to "Stereo" again: `PWON`, DVD, no mode send (no gap at the start, D9).
-10. **Outdoor alone from standby:** stop Stereo, wait for standby (or use the wait from step 8 next time), play only to "Outdoor Speakers": `PWON`, `Z2ON`, `Z2CD`; main stays off. Stop it → standby after 5 min.
+8. **Park:** Kitchen switch off, then stop Stereo. After 5 min: `surround mode zone=main mode="7CH STEREO" reason=park` **before** main goes off, then standby (`sending PWSTANDBY`). The Kitchen switch is back on (session end).
+9. **Clean start:** play to "Stereo" again: `sending PWON`, main on DVD, no `surround mode` line (no gap at the start, D9).
+10. **Outdoor alone from standby:** stop Stereo, wait for standby (or use the wait from step 8 next time), play only to "Outdoor Speakers": `sending PWON`, then Zone 2 on, CD in HA (`Z2ON`, `Z2CD`); main stays off ("Main power" off). Stop it → standby after 5 min.
 11. The Home app shows "Outdoor Speakers" as an AirPlay speaker (the old plug with the same name is still there until the deployment phase).
 
 ## Part D: finish the live phase

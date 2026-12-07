@@ -254,6 +254,49 @@ async def test_per_zone_targets_are_independent(
     assert rig.truth(MAIN) == on(-95, input="dvd")  # AirPlay -20 on main's curve
 
 
+async def test_outdoor_volume_slider_on_the_per_zone_layout(
+    make_crig: MakeRig, per_zone_data: dict[str, Any]
+) -> None:
+    zones = {MAIN: off(-80, input="dvd"), ZONE2: off(-100)}
+    rig = await started(
+        make_crig,
+        cfg=per_zone(per_zone_data),
+        zones=zones,
+        airplay_db={"stereo": -20.0, "outdoor": -15.0},
+    )
+    zone2_curve = VolumeCurve.for_zone(rig.cfg.amp.zones[ZONE2])
+    await rig.command(HaCommand("zone2_volume", pct=75.0))  # idle: the level target only
+    await rig.settle()
+    assert rig.sent() == []
+    # On the slider's scale, in Zone 2's whole-dB steps.
+    assert rig.status.zone2_volume_pct == zone2_curve.to_pct(zone2_curve.from_pct(75.0))
+    await play(rig, "outdoor")  # comes on at its AirPlay level
+    assert rig.truth(ZONE2) == on(zone2_curve.from_airplay(-15.0))
+    await rig.command(HaCommand("zone2_volume", pct=75.0))
+    await rig.settle()
+    assert rig.truth(ZONE2).level == zone2_curve.from_pct(75.0)
+    assert not rig.truth(MAIN).on  # Zone 2 only
+    await rig.receiver("outdoor", "volume", -15.0)  # the next AirPlay volume takes over
+    await rig.settle()
+    assert rig.truth(ZONE2).level == zone2_curve.from_airplay(-15.0)
+    assert rig.status.zone2_volume_pct == zone2_curve.to_pct(zone2_curve.from_airplay(-15.0))
+
+
+async def test_outdoor_volume_slider_is_ignored_on_option1(
+    make_crig: MakeRig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await started(make_crig)
+    await play(rig)
+    before = rig.status
+    mark = rig.mark()
+    with caplog.at_level(logging.INFO):
+        await rig.command(HaCommand("zone2_volume", pct=100.0))
+        await rig.settle()
+    assert rig.sent_since(mark) == []
+    assert rig.status == before
+    assert "Zone 2 volume slider needs Zone 2's own target; ignored" in caplog.text
+
+
 # --- kitchen speakers (Zone 2 switch) ------------------------------------------------------
 
 

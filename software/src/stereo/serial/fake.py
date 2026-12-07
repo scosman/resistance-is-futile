@@ -5,7 +5,10 @@ of lines and then answers queries but ignores sets for the settle time, and answ
 standby with `PWSTANDBY` (measured live with the R118 strap). Main's surround mode follows the
 protocol's rules (v5.4.0 p.4): a mode per input, recalled with the input (D, E); a mode change
 sends the old mode, the new one (G), then every channel level (B, C); setting the current mode
-again sends only the mode (F). Channel levels and Room EQ are kept per mode.
+again sends only the mode (F). Channel levels and Room EQ are kept per mode. All of this needs
+main on: with main off (e.g. the chassis on for Zone 2 alone) mode, level and Room EQ sets are
+ignored and an input change sends no mode lines. Not measured on the real amp; `SerialAmp`
+doesn't depend on it (it reads `MS?` after every input change and power-on).
 
 `FakeLink` delivers its lines through the clock (virtual time in tests); `serve_pty` puts it on
 the far end of a real pty so `DenonLink` can open it.
@@ -212,8 +215,9 @@ class FakeDenon:
         return [f"MS{before}", f"MS{self.reported_mode}", *self._cv_burst()]  # rules G, B
 
     def _recalled_mode(self, zone: ZoneId, before: str) -> list[str]:
-        """After an input change: the input's own mode, if it differs (rules D, E)."""
-        if zone != MAIN or self.reported_mode == before:
+        """After an input change on main, while it is on: the input's own mode, if it differs
+        (rules D, E)."""
+        if zone != MAIN or not self.on(MAIN) or self.reported_mode == before:
             return []
         return [f"MS{self.reported_mode}", *self._cv_burst()]
 

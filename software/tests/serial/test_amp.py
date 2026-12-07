@@ -1,11 +1,22 @@
 """`SerialAmp` scenarios on the model amp in virtual time."""
 
 import itertools
+import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
-from serial_rig import MAIN, ZONE2, SerialRig, dbl, off, on, serial_config, zones
+from serial_rig import (
+    MAIN,
+    ZONE2,
+    SerialRig,
+    dbl,
+    off,
+    on,
+    serial_config,
+    surround_config,
+    zones,
+)
 
 from stereo.amp.amp import AmpCallbacks, FixJob, NightlyJob
 from stereo.amp.driver import SafetyError
@@ -13,11 +24,11 @@ from stereo.amp.factory import make_amp
 from stereo.amp.model import LevelRange, ZoneDesired, ZoneId, ZoneState
 from stereo.clock import FakeClock
 from stereo.config import Secrets
-from stereo.serial.amp import ABSENT_POLL_S, SerialAmp
+from stereo.serial.amp import ABSENT_POLL_S, SerialAmp, describe
 from stereo.serial.fake import FakeLink
 from stereo.serial.link import DenonLink
 
-READ = ["PW?", "ZM?", "MV?", "SI?", "Z2?"]
+READ = ["PW?", "ZM?", "MV?", "SI?", "MS?", "Z2?"]
 
 
 @pytest.fixture
@@ -646,3 +657,365 @@ async def test_startup_with_no_power_polls_then_recovers(
     await rig.settle()
     assert rig.amp.connected
     assert rig.amp.state.standby
+
+
+# --- surround mode (all_denon.toml) ---------------------------------------------------------
+
+KON, KOFF = "7CH STEREO", "STEREO"
+"""The Kitchen switch's modes; 7CH STEREO reports as 5CH STEREO (SB amps on Zone 2)."""
+
+
+def mode_logs(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    return [(r.mode, r.reason) for r in caplog.records if r.getMessage() == "surround mode"]
+
+
+async def surround_on(
+    make_rig: Callable[..., SerialRig], *, modes: dict[str, str] | None = None, **kwargs: Any
+) -> SerialRig:
+    """The amp on, main playing dvd at -60 dB in 7CH STEREO, Zone 2 off; desired = reported."""
+    zs = zones((True, "DVD", -60.0), (False, "CD", -50.0))
+    zs[MAIN].modes = {"DVD": KON} if modes is None else modes
+    rig = await started(make_rig, cfg=surround_config(), power=True, zones=zs, **kwargs)
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KON), playing=True)
+    rig.amp.set_desired(ZONE2, off("cd", -50.0), playing=False)
+    await rig.settle()
+    assert rig.sent() == [*READ, "MS?"]  # the first desired is a power-on edge: mode re-read
+    assert rig.amp.state.zones[MAIN].surround == "5CH STEREO"
+    return rig
+
+
+async def test_power_on_sets_the_mode_after_on_input_level(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await started(
+        make_rig, cfg=surround_config(), zones=zones((False, "CD", -50.0), (False, "CD", -50.0))
+    )
+    caplog.set_level(logging.INFO)
+    rig.amp.set_desired(MAIN, on("dvd", -40.0, KON), playing=True)
+    await rig.settle()
+    assert rig.sent() == ["PW?", "PWON", *READ, "ZMON", "SIDVD", "MV40", "MS?", "MS7CH STEREO"]
+    assert rig.model.mode == KON
+    assert describe(rig.amp.state).startswith("main=on,dvd,-40.0dB,5CH STEREO ")
+    assert mode_logs(caplog) == [(KON, "input")]
+    assert rig.externals == []
+
+
+async def test_power_on_with_the_mode_right_sends_no_mode(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    zs = zones((False, "DVD", -50.0), (False, "CD", -50.0))
+    zs[MAIN].modes = {"DVD": KON}
+    rig = await started(make_rig, cfg=surround_config(), zones=zs)
+    rig.amp.set_desired(MAIN, on("dvd", -40.0, KON), playing=True)
+    await rig.settle()
+    assert rig.sets_since(0) == ["PWON", "ZMON", "MV40"]  # no gap at the start (D9)
+
+
+@pytest.mark.parametrize(
+    ("phono_mode", "sent"),
+    [
+        (KON, ["SIPHONO", "MS?"]),  # rule E: same mode, no line; the read finds it right
+        (KOFF, ["SIPHONO", "MS?", "MS7CH STEREO"]),  # rule D: Phono recalls its own mode
+    ],
+)
+async def test_an_input_change_reads_the_mode_and_sets_it_only_if_it_differs(
+    make_rig: Callable[..., SerialRig], phono_mode: str, sent: list[str]
+) -> None:
+    rig = await surround_on(make_rig, modes={"DVD": KON, "PHONO": phono_mode})
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("phono", -60.0, KON), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == sent
+    assert rig.model.mode == KON
+    assert rig.externals == []
+
+
+async def test_kitchen_toggle_while_on_sends_one_mode_set(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    caplog.set_level(logging.INFO)
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MSSTEREO"]
+    # The old mode's line, then the new one and the CV burst: none is a change at the amp.
+    assert rig.amp.state.zones[MAIN].surround == "STEREO"
+    assert rig.externals == []
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KON), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MS7CH STEREO"]
+    assert mode_logs(caplog) == [(KOFF, "switch"), (KON, "switch")]
+
+
+async def test_a_slow_mode_line_is_waited_for(make_rig: Callable[..., SerialRig]) -> None:
+    rig = await surround_on(make_rig)
+    model = rig.model
+    change = model._change_mode
+
+    def slow(name: str) -> list[str]:
+        lines = change(name)  # the old mode at once, the new one 2 s later (DSP reconfigures)
+        rig.clock.call_later(2.0, lambda: [model._emit(line) for line in lines[1:]])
+        return lines[:1]
+
+    model._change_mode = slow  # type: ignore[method-assign]
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MSSTEREO"]
+    assert rig.cfg.amp.serial.reply_timeout_s < 2.0 < rig.cfg.amp.serial.mode_timeout_s
+
+
+async def test_the_old_mode_line_does_not_confirm_then_query_retry_warning(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    model = rig.model
+    model._change_mode = lambda name: [f"MS{model.reported_mode}"]  # type: ignore[method-assign]
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MSSTEREO", "MS?"] * 3
+    sent = rig.link.sent[mark:]
+    assert sent[1][0] - sent[0][0] >= rig.cfg.amp.serial.mode_timeout_s
+    assert "set not confirmed" in caplog.text
+    assert rig.amp.connected
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("dvd", -50.0, KOFF), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MV30"]  # given up on: not resent until the next edge
+
+
+async def test_park_mode_before_main_goes_off(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    caplog.set_level(logging.INFO)
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, off("dvd", -50.0, KON), playing=False)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MV30", "MS7CH STEREO", "ZMOFF", "PWSTANDBY"]
+    assert mode_logs(caplog) == [(KON, "park")]
+    assert rig.model.mode == KON  # DVD's mode: the next power-on needs no change
+
+
+async def test_park_mode_already_right_sends_nothing_more(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, off("dvd", -60.0, KON), playing=False)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["ZMOFF", "PWSTANDBY"]
+
+
+async def test_park_mode_not_sent_to_main_already_off(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    rig.model.remote_power(MAIN, False)
+    await rig.settle()
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, off("dvd", -60.0, KON), playing=False)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["PWSTANDBY"]
+
+
+async def test_a_mode_changed_at_the_amp_is_shown_not_undone(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    mark = rig.mark()
+    rig.model.remote_mode("STEREO")
+    await rig.settle()
+    assert rig.sent_since(mark) == []
+    assert rig.externals == []  # not on_external: not adopted (D8)
+    assert rig.amp.state.zones[MAIN].surround == "STEREO"
+    rig.amp.set_desired(MAIN, on("dvd", -50.0, KON), playing=True)  # a level edge only
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MV30"]
+    rig.amp.set_desired(MAIN, on("dvd", -50.0, KOFF), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MV30"]  # the amp is in that mode already
+    rig.amp.set_desired(MAIN, on("dvd", -50.0, KON), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["MV30", "MS7CH STEREO"]
+
+
+async def test_no_mode_control_without_a_desired_mode(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    mark = rig.mark()
+    rig.amp.set_desired(MAIN, on("phono", -60.0), playing=True)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["SIPHONO"]  # Phono's own mode (rule D) is left alone
+    rig.amp.set_desired(MAIN, off("phono", -60.0), playing=False)
+    await rig.settle()
+    assert rig.sent_since(mark) == ["SIPHONO", "ZMOFF", "PWSTANDBY"]
+
+
+# --- Fix: the per-mode amp settings ----------------------------------------------------------
+
+
+async def test_fix_applies_both_modes_settings_other_first_and_ends_in_the_desired(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    caplog.set_level(logging.INFO)
+    done_after: list[int] = []
+    rig.on_job_done = lambda job, outcome: done_after.append(len(rig.sent()))
+    mark = rig.mark()
+    rig.amp.request(FixJob((MAIN, ZONE2)))
+    await rig.settle()
+    assert rig.sent_since(mark) == [
+        *READ,
+        "MSSTEREO",  # the other mode first: FL / FR already at 0 dB
+        "CV?",
+        "MS7CH STEREO",
+        "CV?",
+        "CVSL 44",  # the kitchen trim, -6 dB
+        "CVSR 44",
+        "PSROOM EQ: ?",
+        "PSROOM EQ:OFF",
+    ]
+    assert done_after == [len(rig.sent())]  # done only once the settings are in
+    assert rig.model.mode == KON
+    assert rig.model.zones[MAIN].levels == {"5CH STEREO": {"SL": dbl(-6.0), "SR": dbl(-6.0)}}
+    assert rig.model.zones[MAIN].room_eq == {"5CH STEREO": "OFF"}
+    assert mode_logs(caplog) == [(KOFF, "fix"), (KON, "fix")]
+    settings = [(r.mode, r.sent) for r in caplog.records if r.getMessage() == "amp settings"]
+    assert settings == [(KOFF, []), (KON, ["CVSL 44", "CVSR 44", "PSROOM EQ:OFF"])]
+
+    mark = rig.mark()
+    rig.amp.request(FixJob((MAIN,)))  # again: only the modes change, every value is right
+    await rig.settle()
+    assert rig.sent_since(mark) == [
+        *READ,
+        "MSSTEREO",
+        "CV?",
+        "MS7CH STEREO",
+        "CV?",
+        "PSROOM EQ: ?",
+    ]
+
+
+async def test_fix_with_kitchen_off_ends_in_the_kitchen_off_mode(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.amp.set_desired(MAIN, on("dvd", -60.0, KOFF), playing=True)
+    await rig.settle()
+    mark = rig.mark()
+    rig.amp.request(FixJob((MAIN,)))
+    await rig.settle()
+    modes = [cmd for cmd in rig.sent_since(mark) if cmd.startswith("MS") and cmd != "MS?"]
+    assert modes == ["MS7CH STEREO", "MSSTEREO"]
+    assert rig.model.mode == KOFF
+    assert rig.amp.state.zones[MAIN].surround == "STEREO"
+
+
+async def test_fix_with_main_off_skips_the_settings(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.model.remote_power(MAIN, False)
+    await rig.settle()
+    caplog.set_level(logging.INFO)
+    mark = rig.mark()
+    job = FixJob((MAIN,))
+    rig.amp.request(job)
+    await rig.settle()
+    assert rig.sent_since(mark) == READ
+    assert rig.jobs == [(job, "done")]
+    assert "amp settings need main on" in caplog.text
+
+
+async def test_fix_with_main_desired_off_logs_the_skipped_settings(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.amp.set_desired(MAIN, off("dvd", -60.0, KON), playing=False)
+    await rig.settle()
+    caplog.set_level(logging.INFO)
+    mark = rig.mark()
+    rig.amp.request(FixJob((MAIN, ZONE2)))
+    await rig.settle()
+    assert rig.jobs[-1][1] == "done"
+    assert "amp settings need main on" in caplog.text
+    sent = rig.sent_since(mark)
+    assert not [c for c in sent if c.startswith(("MS", "CV")) and not c.endswith("?")]
+
+
+async def test_fix_warns_when_a_setting_is_not_confirmed(
+    make_rig: Callable[..., SerialRig], caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.model.ignore = lambda cmd: cmd in ("CVSL 44", "PSROOM EQ:OFF")
+    mark = rig.mark()
+    job = FixJob((MAIN,))
+    rig.amp.request(job)
+    await rig.settle()
+    assert rig.sent_since(mark) == [
+        *READ,
+        "MSSTEREO",
+        "CV?",
+        "MS7CH STEREO",
+        "CV?",
+        "CVSL 44",
+        "CV?",  # no echo: one re-check
+        "CVSR 44",
+        "PSROOM EQ: ?",
+        "PSROOM EQ:OFF",
+    ]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["channel level not confirmed", "room eq not confirmed"]
+    assert rig.jobs == [(job, "done")]
+    assert rig.model.mode == KON
+
+
+async def test_fix_skips_the_settings_of_a_mode_the_amp_does_not_take(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    rig.model.ignore = lambda cmd: cmd == "MSSTEREO"
+    mark = rig.mark()
+    job = FixJob((MAIN,))
+    rig.amp.request(job)
+    await rig.settle()
+    # STEREO's settings would land on 7CH STEREO: skipped; 7CH STEREO's are applied.
+    assert rig.sent_since(mark) == [
+        *READ,
+        *["MSSTEREO", "MS?"] * 3,
+        "CV?",
+        "CVSL 44",
+        "CVSR 44",
+        "PSROOM EQ: ?",
+        "PSROOM EQ:OFF",
+    ]
+    assert rig.jobs == [(job, "done")]
+
+
+async def test_fix_of_zone2_alone_applies_no_settings(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await surround_on(make_rig)
+    mark = rig.mark()
+    rig.amp.request(FixJob((ZONE2,)))
+    await rig.settle()
+    assert rig.sent_since(mark) == READ
+
+
+async def test_fix_without_surround_config_applies_no_settings(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    rig = await amp_on(make_rig)
+    mark = rig.mark()
+    rig.amp.request(FixJob((MAIN,)))
+    await rig.settle()
+    assert rig.sent_since(mark) == READ

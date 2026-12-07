@@ -30,16 +30,21 @@ def serial_config(**serial: Any) -> Config:
     return validate_config(serial_data(**serial), "test")
 
 
+def surround_config(**serial: Any) -> Config:
+    """The shipped all_denon config (`[amp.surround]`, outdoor on Zone 2) on the fake amp."""
+    return validate_config(serial_data(shipped_config_data("all_denon.toml"), **serial), "test")
+
+
 def dbl(db: float) -> Level:
     return db_to_level(db)
 
 
-def on(input: str, db: float) -> ZoneDesired:
-    return ZoneDesired(True, input, dbl(db))
+def on(input: str, db: float, surround: str | None = None) -> ZoneDesired:
+    return ZoneDesired(True, input, dbl(db), surround)
 
 
-def off(input: str, db: float) -> ZoneDesired:
-    return ZoneDesired(False, input, dbl(db))
+def off(input: str, db: float, surround: str | None = None) -> ZoneDesired:
+    return ZoneDesired(False, input, dbl(db), surround)
 
 
 def zones(

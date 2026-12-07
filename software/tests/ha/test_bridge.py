@@ -22,6 +22,11 @@ def cfg(option1_data: dict[str, Any]) -> Config:
     return validate_config(option1_data, "option1")
 
 
+@pytest.fixture
+def all_denon(all_denon_data: dict[str, Any]) -> Config:
+    return validate_config(all_denon_data, "all_denon")
+
+
 def status(
     main: ZoneState | None = None, *, record_on: bool = False, playing: bool = False
 ) -> ControllerStatus:
@@ -35,13 +40,16 @@ def status(
         record_on=record_on,
         kitchen_on=True,
         volume_pct=50.0,
+        zone2_volume_pct=25.0,
         playing={"stereo": playing, "outdoor": False},
     )
 
 
-def test_discovery_golden(cfg: Config) -> None:
+@pytest.mark.parametrize("name", ["option1", "all_denon"])
+def test_discovery_golden(name: str, request: pytest.FixtureRequest) -> None:
+    cfg = request.getfixturevalue({"option1": "cfg", "all_denon": "all_denon"}[name])
     text = json.dumps(discovery(cfg), indent=1, sort_keys=True) + "\n"
-    path = GOLDEN / "discovery_option1.json"
+    path = GOLDEN / f"discovery_{name}.json"
     if os.environ.get("UPDATE_GOLDEN"):
         path.write_text(text)
     assert text == path.read_text(), "discovery differs (UPDATE_GOLDEN=1 rewrites it)"
@@ -55,6 +63,7 @@ def test_state_payloads(cfg: Config) -> None:
         "stereo/record": "ON",
         "stereo/kitchen": "ON",
         "stereo/main/pct": "50.0",
+        "stereo/main/surround": "None",
         "stereo/main/db": '{"db": -37.5, "exact": true, "lo_db": -37.5, "hi_db": -37.5}',
         "stereo/main/on": "ON",
         "stereo/main/input": "cd",
@@ -64,6 +73,34 @@ def test_state_payloads(cfg: Config) -> None:
         "stereo/target/stereo/playing": "ON",
         "stereo/target/outdoor/playing": "OFF",
     }
+
+
+def test_main_surround_mode_state(cfg: Config) -> None:
+    main = ZoneState(True, "dvd", LevelRange.at(-75), surround="5CH STEREO")
+    assert state_payloads(cfg, status(main), amp_connected=True)["stereo/main/surround"] == (
+        "5CH STEREO"
+    )
+    config = discovery(cfg)["homeassistant/sensor/stereo/main_surround/config"]
+    assert (config["name"], config["state_topic"]) == ("Main surround mode", "stereo/main/surround")
+
+
+def test_outdoor_volume_slider_only_when_zone2_has_its_own_target(
+    cfg: Config, all_denon: Config
+) -> None:
+    topic = "homeassistant/number/stereo/outdoor_volume/config"
+    assert topic not in discovery(cfg)
+    assert "stereo/zone2/pct" not in state_payloads(cfg, status(), amp_connected=True)
+    slider = discovery(all_denon)[topic]
+    indoor = discovery(all_denon)["homeassistant/number/stereo/record_volume/config"]
+    assert slider["name"] == "Outdoor volume"
+    assert slider["command_topic"] == "stereo/cmd/outdoor_volume"
+    assert slider["state_topic"] == "stereo/zone2/pct"
+    differs = {"name", "command_topic", "state_topic", "unique_id"}
+    assert {k: v for k, v in slider.items() if k not in differs} == {
+        k: v for k, v in indoor.items() if k not in differs
+    }
+    states = state_payloads(all_denon, status(), amp_connected=True)
+    assert states["stereo/zone2/pct"] == "25.0"
 
 
 class Rig:
@@ -148,6 +185,26 @@ def test_commands_go_to_the_controller(cfg: Config) -> None:
     ]
 
 
+def test_outdoor_volume_command_goes_to_the_controller(all_denon: Config) -> None:
+    rig = Rig(all_denon).attach()
+    rig.client.set_connected(True)
+    rig.broker.publish("stereo/cmd/outdoor_volume", "42.5")
+    rig.broker.publish("stereo/cmd/outdoor_volume", "0")
+    rig.broker.publish("stereo/cmd/outdoor_volume", "100")
+    assert rig.posted == [
+        HaCommand("zone2_volume", pct=42.5),
+        HaCommand("zone2_volume", pct=0.0),
+        HaCommand("zone2_volume", pct=100.0),
+    ]
+
+
+def test_outdoor_volume_command_not_subscribed_without_the_slider(cfg: Config) -> None:
+    rig = Rig(cfg).attach()
+    rig.client.set_connected(True)
+    rig.broker.publish("stereo/cmd/outdoor_volume", "42.5")
+    assert rig.posted == []
+
+
 @pytest.mark.parametrize(
     ("topic", "payload"),
     [
@@ -158,12 +215,17 @@ def test_commands_go_to_the_controller(cfg: Config) -> None:
         ("stereo/cmd/record_volume", "150"),
         ("stereo/cmd/record_volume", "-1"),
         ("stereo/cmd/record_volume", ""),
+        ("stereo/cmd/outdoor_volume", "abc"),
+        ("stereo/cmd/outdoor_volume", "inf"),
+        ("stereo/cmd/outdoor_volume", "100.5"),
+        ("stereo/cmd/outdoor_volume", "-1"),
+        ("stereo/cmd/outdoor_volume", ""),
     ],
 )
 def test_bad_commands_are_dropped(
-    cfg: Config, topic: str, payload: str, caplog: pytest.LogCaptureFixture
+    all_denon: Config, topic: str, payload: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    rig = Rig(cfg).attach()
+    rig = Rig(all_denon).attach()
     rig.client.set_connected(True)
     with caplog.at_level(logging.WARNING):
         rig.broker.publish(topic, payload)

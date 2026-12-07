@@ -177,7 +177,20 @@ Replace the module constant `KITCHEN` uses with `self._kitchen_zone` where they 
   - Zone 2 and the Zone 2 mechanism: `surround = None`.
 - Update the module docstring (the Kitchen switch paragraph) for both mechanisms.
 
-Nothing else in the Controller changes: the "Outdoor Speakers" target drives Zone 2 through the existing per-target code (`_start_playing`, `_follow_volume` → Zone 2 curve, `_arm_standby`, `_release`, the nightly blocker counts it as a Denon target).
+Nothing else in the Controller changes for outdoor playback: the "Outdoor Speakers" target drives Zone 2 through the existing per-target code (`_start_playing`, `_follow_volume` → Zone 2 curve, `_arm_standby`, `_release`, the nightly blocker counts it as a Denon target).
+
+**Outdoor volume slider** (D13 as amended): the existing `HaCommand("zone2_volume", pct=…)` (today logged as "not implemented") mirrors the `"volume"` branch on Zone 2:
+
+```python
+case "zone2_volume":
+    if not self._cfg.zone2_volume_slider:   # option1: Zone 2 follows main at the offset
+        log.info("Zone 2 volume slider needs Zone 2's own target; ignored"); return
+    self._last_level[ZoneId.ZONE2] = self._curves[ZoneId.ZONE2].from_pct(cmd.pct)
+    if self._owner[ZoneId.ZONE2] is not None:
+        self._held.discard(ZoneId.ZONE2)
+```
+
+`ControllerStatus` gets `zone2_volume_pct` (Zone 2's `last_level` through the Zone 2 curve, like `volume_pct`). `Config.zone2_volume_slider` (property): Zone 2's target drives Zone 2 only (true for `all_denon.toml`; false for `option1.toml`, where "Stereo" drives both zones).
 
 ## SerialAmp (`serial/amp.py`)
 
@@ -267,7 +280,8 @@ Model the mode rules so the driver is tested against them:
 
 - New sensor: `("sensor", "main_surround", {"name": "Main surround mode", "state_topic": "stereo/main/surround"})`.
 - `state_payloads`: `stereo/main/surround` = `status.amp.zones[MAIN].surround or UNKNOWN`.
-- Regenerate `tests/ha/golden/discovery_option1.json`; add a golden for `all_denon.toml`.
+- New slider, only when `cfg.zone2_volume_slider`: `("number", "outdoor_volume", {"name": "Outdoor volume", "command_topic": "stereo/cmd/outdoor_volume", "state_topic": "stereo/zone2/pct", …})` with the indoor "Volume" number's other fields (0–100, step 1, slider, `%`). `state_payloads`: `stereo/zone2/pct` = `f"{status.zone2_volume_pct:.1f}"`. `start()` subscribes to the command topic and `parse_command` maps it to `HaCommand("zone2_volume", pct=…)` with the same checks as the indoor slider (0..100, finite).
+- Regenerate `tests/ha/golden/discovery_option1.json` (new sensor only); add a golden for `all_denon.toml` (new sensor and the outdoor slider).
 
 ## Tools (`serial/tools.py`)
 
@@ -297,8 +311,8 @@ Commands: `../AGENTS.md` ("Develop and test on the Mac").
 | `tests/serial/test_fake_denon.py` | Rules D, E, F, G; per-input mode memory; per-mode CV; no echo for a same-value CV; `sb_zone2` reporting. |
 | `tests/serial/test_amp.py` | Mode sent after on/input/level; `MS?` after an input change (both rule D and rule E cases: no needless `MS` send); old-mode line first does not confirm; mode timeout → query → retry → warning; park mode before `ZMOFF` and only if it differs; zone already off → nothing; external mode change not undone and no `on_external`; Kitchen toggle while on sends one `MS`; CV burst ignored; Fix applies both modes' settings in order (other, then desired), skips equal values, ends in the desired mode, skips with main off (INFO); Fix done only after settings. |
 | `tests/serial/test_amp_properties.py` | Extend the random-edge property: when idle and main on and desired on with a `surround`, the fake's mode `mode_reported` the desired one. |
-| `tests/control/test_controller.py` | New section with `all_denon.toml`: the desired `surround` for main (owned on/off, record player, released → park); Kitchen toggles never touch Zone 2; session reset rules with main as the kitchen zone; toggle while held unholds main; outdoor target: start → Zone 2 on CD at the curve level (cap -12), volume follows, pause → standby after the delay, independent of main and the record player; record player main only. Existing Zone 2 mechanism tests stay green on `option1.toml`. |
+| `tests/control/test_controller.py` | New section with `all_denon.toml`: the desired `surround` for main (owned on/off, record player, released → park); Kitchen toggles never touch Zone 2; session reset rules with main as the kitchen zone; toggle while held unholds main; outdoor target: start → Zone 2 on CD at the curve level (cap -12), volume follows, pause → standby after the delay, independent of main and the record player; record player main only. Outdoor slider: moves Zone 2 while outdoor plays (main untouched), the next outdoor AirPlay volume takes over, idle sends nothing, `zone2_volume_pct` follows; ignored on `option1.toml`. Existing Zone 2 mechanism tests stay green on `option1.toml`. |
 | `tests/serial/test_controller_serial.py` | End-to-end Controller + SerialAmp + FakeDenon on `all_denon.toml`: AirPlay start → `SIDVD`, mode 5CH; Kitchen off/on; record player → Phono with the mode re-checked; release → park `MS7CH STEREO` then `ZMOFF`; outdoor alone → `PWON`, `Z2ON`, `Z2CD`, level, later `Z2OFF` + `PWSTANDBY`. |
 | `tests/test_config.py` | `all_denon.toml` loads; every new rule (surround with IR, bad mode names, same on/off, bad mode keys, bad channel, off-step / out-of-range dB, bad Room EQ, a target driving both zones, record player on zone2). `option2.toml` tests moved. |
-| `tests/ha/test_bridge.py` | New sensor discovery and state (known and unknown). |
+| `tests/ha/test_bridge.py` | New sensor discovery and state (known and unknown). Outdoor slider: discovered only on `all_denon.toml`; its command (valid, out of range, not a number) and its state, like the indoor Volume slider's tests. |
 | `tests/test_app.py` | App end-to-end on the fake serial amp with `all_denon.toml`: both receivers' configs render (`DEV=1` and `DEV=0`), HA sees the new sensor. |

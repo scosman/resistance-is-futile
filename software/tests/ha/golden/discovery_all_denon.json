@@ -1,0 +1,266 @@
+{
+ "homeassistant/binary_sensor/stereo/amp_connected/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "device_class": "connectivity",
+  "entity_category": "diagnostic",
+  "name": "Amp connected",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/amp_connected",
+  "unique_id": "stereo_amp_connected"
+ },
+ "homeassistant/binary_sensor/stereo/main_power/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "device_class": "power",
+  "name": "Main power",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/main/on",
+  "unique_id": "stereo_main_power"
+ },
+ "homeassistant/binary_sensor/stereo/outdoor_playing/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Outdoor Speakers playing",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/target/outdoor/playing",
+  "unique_id": "stereo_outdoor_playing"
+ },
+ "homeassistant/binary_sensor/stereo/stereo_playing/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Stereo playing",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/target/stereo/playing",
+  "unique_id": "stereo_stereo_playing"
+ },
+ "homeassistant/binary_sensor/stereo/zone2_power/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "device_class": "power",
+  "name": "Zone 2 power",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/zone2/on",
+  "unique_id": "stereo_zone2_power"
+ },
+ "homeassistant/button/stereo/fix_volume/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/fix",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Fix stereo volume",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_press": "PRESS",
+  "unique_id": "stereo_fix_volume"
+ },
+ "homeassistant/number/stereo/outdoor_volume/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/outdoor_volume",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "max": 100,
+  "min": 0,
+  "mode": "slider",
+  "name": "Outdoor volume",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/zone2/pct",
+  "step": 1,
+  "unique_id": "stereo_outdoor_volume",
+  "unit_of_measurement": "%"
+ },
+ "homeassistant/number/stereo/record_volume/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/record_volume",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "max": 100,
+  "min": 0,
+  "mode": "slider",
+  "name": "Volume",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/main/pct",
+  "step": 1,
+  "unique_id": "stereo_record_volume",
+  "unit_of_measurement": "%"
+ },
+ "homeassistant/sensor/stereo/main_input/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Main input",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/main/input",
+  "unique_id": "stereo_main_input"
+ },
+ "homeassistant/sensor/stereo/main_surround/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Main surround mode",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/main/surround",
+  "unique_id": "stereo_main_surround"
+ },
+ "homeassistant/sensor/stereo/main_volume/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "json_attributes_topic": "stereo/main/db",
+  "name": "Main volume",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/main/db",
+  "unique_id": "stereo_main_volume",
+  "unit_of_measurement": "dB",
+  "value_template": "{{ value_json.db }}"
+ },
+ "homeassistant/sensor/stereo/zone2_input/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Zone 2 input",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/zone2/input",
+  "unique_id": "stereo_zone2_input"
+ },
+ "homeassistant/sensor/stereo/zone2_volume/config": {
+  "availability_topic": "stereo/status",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "json_attributes_topic": "stereo/zone2/db",
+  "name": "Zone 2 volume",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "state_topic": "stereo/zone2/db",
+  "unique_id": "stereo_zone2_volume",
+  "unit_of_measurement": "dB",
+  "value_template": "{{ value_json.db }}"
+ },
+ "homeassistant/switch/stereo/kitchen_speakers/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/kitchen",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Kitchen Speakers",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/kitchen",
+  "unique_id": "stereo_kitchen_speakers"
+ },
+ "homeassistant/switch/stereo/record_player/config": {
+  "availability_topic": "stereo/status",
+  "command_topic": "stereo/cmd/record",
+  "device": {
+   "identifiers": [
+    "stereo"
+   ],
+   "model": "AVR-888 over serial",
+   "name": "Stereo"
+  },
+  "name": "Record Player",
+  "payload_available": "online",
+  "payload_not_available": "offline",
+  "payload_off": "OFF",
+  "payload_on": "ON",
+  "state_topic": "stereo/record",
+  "unique_id": "stereo_record_player"
+ }
+}

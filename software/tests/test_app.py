@@ -262,6 +262,47 @@ async def test_end_to_end_over_serial(
     await rig.stop()
 
 
+async def test_end_to_end_all_denon(
+    all_denon_data: dict[str, Any], tmp_path: Path, rigs: list[AppRig]
+) -> None:
+    all_denon_data["amp"]["serial"] = {"device": "fake"}
+    cfg = make_config(all_denon_data, tmp_path)
+    broker = FakeBroker()
+    rig = AppRig(cfg, tmp_path, broker)
+    rigs.append(rig)
+    rig.script("stereo", "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nhold\n")
+    rig.script("outdoor", "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nhold\n")
+    rig.start()
+    await rig.until(lambda: rig.app.fake_serial is not None)
+    model = rig.app.fake_serial
+    assert model is not None
+
+    # Both receivers, each on its X-Fi output.
+    confs = {key: (rig.paths.run_dir / f"{key}.conf").read_text() for key in ("stereo", "outdoor")}
+    assert 'output_device = "hw:CARD=HD,DEV=1";' in confs["stereo"]
+    assert 'output_device = "hw:CARD=HD,DEV=0";' in confs["outdoor"]
+
+    # "Stereo" -> main on DVD in 7CH STEREO (the kitchen on); "Outdoor Speakers" -> Zone 2 on CD.
+    main = VolumeCurve.for_zone(cfg.amp.zones[MAIN]).from_airplay(-15.0)
+    zone2 = VolumeCurve.for_zone(cfg.amp.zones[ZONE2])
+    await rig.until(serial_is(rig, MAIN, input="DVD", level=main))
+    await rig.until(serial_is(rig, ZONE2, input="CD", level=zone2.from_airplay(-15.0)))
+    await rig.until(lambda: rig.retained("stereo/main/surround") == "5CH STEREO")
+    for entity in ("sensor/stereo/main_surround", "number/stereo/outdoor_volume"):
+        assert rig.retained(f"homeassistant/{entity}/config") is not None
+
+    # The Kitchen switch: main's mode; the Outdoor volume slider: Zone 2 only.
+    broker.publish("stereo/cmd/kitchen", "OFF")
+    await rig.until(lambda: rig.retained("stereo/main/surround") == "STEREO")
+    broker.publish("stereo/cmd/outdoor_volume", "25")
+    await rig.until(serial_is(rig, ZONE2, input="CD", level=zone2.from_pct(25.0)))
+    await rig.until(
+        lambda: rig.retained("stereo/zone2/pct") == f"{zone2.to_pct(zone2.from_pct(25.0)):.1f}"
+    )
+    assert serial_is(rig, MAIN, input="DVD", level=main)()
+    await rig.stop()
+
+
 async def test_stop_mid_chunk_saves_a_range_covering_the_chunk(
     option1_data: dict[str, Any], tmp_path: Path, rigs: list[AppRig]
 ) -> None:

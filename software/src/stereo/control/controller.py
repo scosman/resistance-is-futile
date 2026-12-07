@@ -13,20 +13,26 @@ there (over IR, a standby repair: amp/button.py).
 It follows the owning target's AirPlay volume (through the curve; Option 1 Zone 2 at the
 configured offset from main), the HA Volume slider sets main's (whoever owns it, until the
 next AirPlay volume event), and AirPlay volume events update it even while the record player
-owns main (so the slider tracks the AirPlay level). A level change made at the amp on an
-owned zone is adopted into it (clamped to the curve), without sending anything.
+owns main (so the slider tracks the AirPlay level). The HA Outdoor volume slider does the same
+for Zone 2 when Zone 2 has a target of its own (`Config.zone2_volume_slider`). A level change
+made at the amp on an owned zone is adopted into it (clamped to the curve), without sending
+anything.
 
 The record player wins over AirPlay: an AirPlay start while the record player is on keeps both
 zones on Phono (Zone 2 subject to the Kitchen Speakers switch). Turning the record player off
 returns each zone to its AirPlay target if that target is playing, else releases it (standby).
 Sources are always aligned: when both zones are on, they play the same source.
 
-The Kitchen Speakers switch (Zone 2, on/off only): while it is off, neither AirPlay nor the
-record player takes Zone 2 (turning it off releases Zone 2 at once). It resets per source:
-the record player switching on or off starts a new session and turns the switch back on; the
-AirPlay session end (no playback for `standby_delay_s`) also turns it back on. Turned off
-while idle, it holds for an AirPlay start within the standby delay. Not saved: a restart turns
-it back on.
+The Kitchen Speakers switch has two mechanisms, by config. With `[amp.surround]` (the kitchen
+on main's surround channels) it selects main's surround mode: `kitchen_on` or `kitchen_off`
+while main has an owner, and the park mode `kitchen_on` while main is desired off (so the next
+power-on needs no mode change); Zone 2 (outdoor) is never touched. Without it (the kitchen on
+Zone 2) it gates Zone 2: while it is off, neither AirPlay nor the record player takes Zone 2
+(turning it off releases Zone 2 at once). Either way it resets per session of the kitchen
+zone's source: the record player switching on or off starts a new session and turns the switch
+back on; the AirPlay session end (no playback for `standby_delay_s`) also turns it back on.
+Turned off while idle, it holds for an AirPlay start within the standby delay. Not saved: a
+restart turns it back on.
 
 Startup sends nothing: every zone is *held* (nothing is pushed for it) until something takes,
 releases or resets it. A held zone whose believed state is fully known starts with desired =
@@ -59,8 +65,6 @@ RECORD = "record"
 _AIRPLAY = "airplay:"
 _AUTO_OFF = "record_auto_off"
 _SESSION_END = "session_end"
-KITCHEN = ZoneId.ZONE2
-"""The zone the Kitchen Speakers switch turns on and off."""
 _NIGHTLY = "nightly"
 _NIGHTLY_REARM_AFTER = timedelta(minutes=1)
 """After a nightly fire, the next is armed from a minute later, so a wall clock that lags the
@@ -90,6 +94,8 @@ class ControllerStatus:
     """The Kitchen Speakers switch."""
     volume_pct: float
     """Main's level target on the Volume slider's scale (0..100, same curve as AirPlay)."""
+    zone2_volume_pct: float
+    """Zone 2's level target on the Outdoor volume slider's scale (Zone 2's curve)."""
     playing: Mapping[str, bool]
     """Per target key."""
 
@@ -136,6 +142,10 @@ class Controller:
         self._record_since = saved.record_since if saved and saved.record_on else None
         self._last_nightly = saved.last_nightly if saved else None
         self._kitchen_on = True
+        self._surround = cfg.amp.surround
+        """Set: the Kitchen switch selects main's surround mode; None: it gates Zone 2."""
+        self._kitchen_zone = ZoneId.MAIN if self._surround else ZoneId.ZONE2
+        """The zone whose session resets the Kitchen switch."""
         self._held = set(ZoneId)
         self._unread: set[ZoneId] = set()
         """Zones whose power was unknown at `start()`: started once the amp reports them."""
@@ -271,6 +281,7 @@ class Controller:
             record_on=self._record_on,
             kitchen_on=self._kitchen_on,
             volume_pct=self._curves[ZoneId.MAIN].to_pct(self._last_level[ZoneId.MAIN]),
+            zone2_volume_pct=self._curves[ZoneId.ZONE2].to_pct(self._last_level[ZoneId.ZONE2]),
             playing={key: t.playing for key, t in self._targets.items()},
         )
 
@@ -324,9 +335,9 @@ class Controller:
                         self._follow_volume(e.target, zone)
 
     def _track_session(self, e: ReceiverEvent, *, was_playing: bool) -> None:
-        """The session of the kitchen's AirPlay target: a start after the `session_end` timer
-        (or with none armed) is a new session, which turns the Kitchen Speakers back on."""
-        driver = self._cfg.zone_owner(KITCHEN)
+        """The session of the kitchen zone's AirPlay target: a start after the `session_end`
+        timer (or with none armed) is a new session, which turns the Kitchen Speakers back on."""
+        driver = self._cfg.zone_owner(self._kitchen_zone)
         if driver is None or e.target != driver.key:
             return
         match e.kind:
@@ -339,11 +350,15 @@ class Controller:
 
     def _start_playing(self, key: str) -> None:
         """The record player wins over AirPlay: zones owned by RECORD stay on Phono.
-        Zone 2 only while the Kitchen Speakers switch is on."""
+        Zone 2 only while the Kitchen Speakers switch gates it and is on."""
         for zone in self._cfg.target(key).zones:
-            if self._owner[zone] == RECORD or (zone == KITCHEN and not self._kitchen_on):
+            if self._owner[zone] == RECORD or self._kitchen_gates(zone):
                 continue
             self._take(zone, _AIRPLAY + key)
+
+    def _kitchen_gates(self, zone: ZoneId) -> bool:
+        """The Kitchen switch (Zone 2 mechanism) keeps `zone` off."""
+        return self._surround is None and zone == ZoneId.ZONE2 and not self._kitchen_on
 
     def _follow_volume(self, key: str, zone: ZoneId) -> None:
         level = self._airplay_level(key, zone)
@@ -404,7 +419,13 @@ class Controller:
                 else:
                     self._kitchen_off()
             case "zone2_volume":
-                log.info("Zone 2 volume slider is not implemented (P2); ignored")
+                assert cmd.pct is not None  # checked by HaCommand
+                if not self._cfg.zone2_volume_slider:
+                    log.info("Zone 2 volume slider needs Zone 2's own target; ignored")
+                    return
+                self._last_level[ZoneId.ZONE2] = self._curves[ZoneId.ZONE2].from_pct(cmd.pct)
+                if self._owner[ZoneId.ZONE2] is not None:
+                    self._held.discard(ZoneId.ZONE2)
 
     def _record_start(self) -> None:
         if self._record_on:
@@ -412,7 +433,7 @@ class Controller:
         self._record_on, self._record_since = True, self._clock.now()
         self._kitchen_reset()  # new session: kitchen back on
         for zone in self._cfg.record_player.zones:
-            if zone == KITCHEN and not self._kitchen_on:
+            if self._kitchen_gates(zone):
                 continue
             self._take(zone, RECORD)
         self._arm_auto_off()
@@ -435,33 +456,49 @@ class Controller:
         self._kitchen_reset()  # session ends: kitchen back on (may re-take zone 2)
 
     def _kitchen_start(self) -> None:
-        """Zone 2 joins: the record player if it is on, else its AirPlay target's session
-        (paused: with a standby timer, like the zones it already has)."""
+        """Surround mechanism: main's mode changes with its next sync (unheld, so it is pushed
+        even after a restart). Zone 2 mechanism: Zone 2 joins the record player if it is on,
+        else its AirPlay target's session (paused: with a standby timer, like the zones it
+        already has)."""
         self._kitchen_on = True
-        if self._owner[KITCHEN] is not None:
+        if self._surround is not None:
+            self._unhold_kitchen_zone()
             return
-        if self._record_on and KITCHEN in self._cfg.record_player.zones:
-            self._take(KITCHEN, RECORD)
+        zone2 = ZoneId.ZONE2
+        if self._owner[zone2] is not None:
             return
-        driver = self._cfg.zone_owner(KITCHEN)
+        if self._record_on and zone2 in self._cfg.record_player.zones:
+            self._take(zone2, RECORD)
+            return
+        driver = self._cfg.zone_owner(zone2)
         if driver is None:
             return
         t = self._targets[driver.key]
         if t.active:
-            self._take(KITCHEN, _AIRPLAY + driver.key)
+            self._take(zone2, _AIRPLAY + driver.key)
             if not t.playing:
-                self._arm_standby(KITCHEN)
+                self._arm_standby(zone2)
 
     def _kitchen_off(self) -> None:
-        """Zone 2 off at once if AirPlay or the record player has it; idle, it holds for the
-        next start within the standby delay."""
+        """Surround mechanism: main's mode changes with its next sync. Zone 2 mechanism: Zone 2
+        off at once if AirPlay or the record player has it. Idle, it holds for the next start
+        within the standby delay."""
         self._kitchen_on = False
-        owner = self._owner[KITCHEN]
-        if owner is not None and (owner.startswith(_AIRPLAY) or owner == RECORD):
-            self._release(KITCHEN)
-        driver = self._cfg.zone_owner(KITCHEN)
+        if self._surround is not None:
+            self._unhold_kitchen_zone()
+        else:
+            owner = self._owner[ZoneId.ZONE2]
+            if owner is not None and (owner.startswith(_AIRPLAY) or owner == RECORD):
+                self._release(ZoneId.ZONE2)
+        driver = self._cfg.zone_owner(self._kitchen_zone)
         if driver is not None and not self._targets[driver.key].playing:
             self._arm_session_end()
+
+    def _unhold_kitchen_zone(self) -> None:
+        """A held main with an owner (e.g. the record player across a restart) gets the new
+        mode pushed; an unowned held main stays held (desired off is decided elsewhere)."""
+        if self._owner[ZoneId.MAIN] is not None:
+            self._held.discard(ZoneId.MAIN)
 
     def _kitchen_reset(self) -> None:
         if not self._kitchen_on:
@@ -583,17 +620,28 @@ class Controller:
         """(desired state, playing)."""
         z = self._cfg.amp.zones[zone]
         owner, level = self._owner[zone], self._last_level[zone]
+        surround = self._surround_mode(zone)
         if owner == RECORD:
             level = self._record_level(zone)
-            return ZoneDesired(True, self._cfg.record_player.input, level), True
+            return ZoneDesired(True, self._cfg.record_player.input, level, surround), True
         if owner is not None:
             playing = self._targets[owner.removeprefix(_AIRPLAY)].playing
-            return ZoneDesired(True, z.airplay_input, level), playing
+            return ZoneDesired(True, z.airplay_input, level, surround), playing
         # The resume level: the AirPlay level of the zone's target when known, so the amp is at
         # the AirPlay level when it next wakes (Power On Level = Last). See `_release`.
         driver = self._cfg.zone_owner(zone)
         restore = self._airplay_level(driver.key, zone) if driver is not None else None
-        return ZoneDesired(False, z.airplay_input, level if restore is None else restore), False
+        level = level if restore is None else restore
+        return ZoneDesired(False, z.airplay_input, level, surround), False
+
+    def _surround_mode(self, zone: ZoneId) -> str | None:
+        """Main's mode with `[amp.surround]`: by the Kitchen switch while owned; the park mode
+        (`kitchen_on`, D9) while desired off. None: no mode control."""
+        if self._surround is None or zone != ZoneId.MAIN:
+            return None
+        if self._owner[zone] is not None and not self._kitchen_on:
+            return self._surround.kitchen_off
+        return self._surround.kitchen_on
 
     def _sync(self) -> None:
         for zone in ZoneId:

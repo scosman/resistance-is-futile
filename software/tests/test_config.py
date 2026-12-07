@@ -94,6 +94,13 @@ def test_all_denon_loads() -> None:
     assert (kitchen_off.levels, kitchen_off.room_eq) == ({"FL": 0, "FR": 0}, None)
 
 
+def test_zone2_volume_slider_needs_zone2s_own_target(per_zone_data: Data) -> None:
+    assert load_config(CONFIG_DIR / "all_denon.toml").zone2_volume_slider
+    assert not load_config(CONFIG_DIR / "option1.toml").zone2_volume_slider  # Zone 2 follows main
+    per_zone_data["targets"] = per_zone_data["targets"][:1]  # nothing drives Zone 2
+    assert not validate_config(per_zone_data, "t").zone2_volume_slider
+
+
 def test_surround_is_optional() -> None:
     assert load_config(CONFIG_DIR / "option1.toml").amp.surround is None
 

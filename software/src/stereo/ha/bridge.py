@@ -24,9 +24,12 @@ CMD_FIX = "stereo/cmd/fix"
 CMD_RECORD = "stereo/cmd/record"
 CMD_RECORD_VOLUME = "stereo/cmd/record_volume"
 CMD_KITCHEN = "stereo/cmd/kitchen"
+CMD_OUTDOOR_VOLUME = "stereo/cmd/outdoor_volume"
 RECORD_TOPIC = "stereo/record"
 KITCHEN_TOPIC = "stereo/kitchen"
 RECORD_VOLUME_TOPIC = "stereo/main/pct"
+OUTDOOR_VOLUME_TOPIC = "stereo/zone2/pct"
+MAIN_SURROUND_TOPIC = "stereo/main/surround"
 AMP_CONNECTED_TOPIC = "stereo/amp_connected"
 OLD_IR_CONNECTED_TOPIC = "stereo/ir_connected"
 """The "IR connected" entity's state topic before the serial driver."""
@@ -62,6 +65,20 @@ def playing_topic(key: str) -> str:
     return f"stereo/target/{key}/playing"
 
 
+def _slider(name: str, command_topic: str, state_topic: str) -> dict[str, Any]:
+    """A volume slider: 0..100 % on its zone's curve."""
+    return {
+        "name": name,
+        "command_topic": command_topic,
+        "state_topic": state_topic,
+        "min": 0,
+        "max": 100,
+        "step": 1,
+        "mode": "slider",
+        "unit_of_measurement": "%",
+    }
+
+
 def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
     """Config topic → discovery payload, for every entity."""
     entities: list[tuple[str, str, dict[str, Any]]] = [
@@ -92,21 +109,16 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
                 "payload_off": OFF,
             },
         ),
-        (
-            "number",
-            "record_volume",
-            {
-                "name": "Volume",
-                "command_topic": CMD_RECORD_VOLUME,
-                "state_topic": RECORD_VOLUME_TOPIC,
-                "min": 0,
-                "max": 100,
-                "step": 1,
-                "mode": "slider",
-                "unit_of_measurement": "%",
-            },
-        ),
+        ("number", "record_volume", _slider("Volume", CMD_RECORD_VOLUME, RECORD_VOLUME_TOPIC)),
     ]
+    if cfg.zone2_volume_slider:
+        entities.append(
+            (
+                "number",
+                "outdoor_volume",
+                _slider("Outdoor volume", CMD_OUTDOOR_VOLUME, OUTDOOR_VOLUME_TOPIC),
+            )
+        )
     for zone in ZoneId:
         name = ZONE_NAMES[zone]
         entities += [
@@ -138,6 +150,13 @@ def discovery(cfg: Config) -> dict[str, dict[str, Any]]:
                 {"name": f"{name} input", "state_topic": zone_input_topic(zone)},
             ),
         ]
+    entities.append(
+        (
+            "sensor",
+            "main_surround",
+            {"name": "Main surround mode", "state_topic": MAIN_SURROUND_TOPIC},
+        )
+    )
     for t in cfg.targets:
         entities.append(
             (
@@ -189,6 +208,9 @@ def state_payloads(
     states[RECORD_TOPIC] = _on_off(status.record_on)
     states[KITCHEN_TOPIC] = _on_off(status.kitchen_on)
     states[RECORD_VOLUME_TOPIC] = f"{status.volume_pct:.1f}"
+    if cfg.zone2_volume_slider:
+        states[OUTDOOR_VOLUME_TOPIC] = f"{status.zone2_volume_pct:.1f}"
+    states[MAIN_SURROUND_TOPIC] = status.amp.zones[ZoneId.MAIN].surround or UNKNOWN
     for zone, z in status.amp.zones.items():
         states[zone_db_topic(zone)] = _level_json(z)
         states[zone_on_topic(zone)] = UNKNOWN if z.on is None else _on_off(z.on)
@@ -224,14 +246,24 @@ def parse_command(message: MqttMessage) -> HaCommand | None:
             if payload.upper() in (ON, OFF):
                 return HaCommand("kitchen_speakers", on=payload.upper() == ON)
         case "stereo/cmd/record_volume":
-            try:
-                pct = float(payload)
-            except ValueError:
-                pct = math.nan
-            if math.isfinite(pct) and 0 <= pct <= 100:
+            pct = _pct(payload)
+            if pct is not None:
                 return HaCommand("volume", pct=pct)
+        case "stereo/cmd/outdoor_volume":
+            pct = _pct(payload)
+            if pct is not None:
+                return HaCommand("zone2_volume", pct=pct)
     log.warning("bad HA command dropped", extra={"topic": message.topic, "payload": payload[:40]})
     return None
+
+
+def _pct(payload: str) -> float | None:
+    """A slider value, 0..100; None if it isn't one."""
+    try:
+        pct = float(payload)
+    except ValueError:
+        return None
+    return pct if math.isfinite(pct) and 0 <= pct <= 100 else None
 
 
 class HaBridge:
@@ -245,7 +277,10 @@ class HaBridge:
         """State payloads published on the current connection."""
 
     def start(self) -> None:
-        for topic in (CMD_FIX, CMD_RECORD, CMD_KITCHEN, CMD_RECORD_VOLUME):
+        topics = [CMD_FIX, CMD_RECORD, CMD_KITCHEN, CMD_RECORD_VOLUME]
+        if self._cfg.zone2_volume_slider:
+            topics.append(CMD_OUTDOOR_VOLUME)
+        for topic in topics:
             self._mqtt.subscribe(topic, self._on_command)
         self._mqtt.add_on_connect(self._on_connect)
 

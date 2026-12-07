@@ -1,5 +1,6 @@
 """The Controller on `SerialAmp` (model amp, virtual time): what the amp's read changes at
-startup, and adoption into zones that are still held."""
+startup, adoption into zones that are still held, and the all_denon layout end to end (the
+Kitchen switch as main's surround mode, outdoor on Zone 2, the Outdoor volume slider)."""
 
 import asyncio
 import contextlib
@@ -8,9 +9,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from serial_rig import MAIN, ZONE2, SerialRig, dbl, serial_config, zones
+from serial_rig import MAIN, ZONE2, SerialRig, dbl, serial_config, surround_config, zones
 
 from stereo.amp.model import LevelRange, ZoneState
+from stereo.config import Config
 from stereo.control.controller import Controller, ControllerStatus
 from stereo.control.curve import VolumeCurve
 from stereo.control.store import SavedState
@@ -19,8 +21,8 @@ from stereo.serial.protocol import encode_level
 
 
 class Stack:
-    def __init__(self, saved: SavedState | None, **amp: Any) -> None:
-        self.amp_rig = SerialRig(serial_config(), **amp)
+    def __init__(self, saved: SavedState | None, cfg: Config | None = None, **amp: Any) -> None:
+        self.amp_rig = SerialRig(cfg or serial_config(), **amp)
         self.cfg = self.amp_rig.cfg
         self.clock = self.amp_rig.clock
         self.statuses: list[ControllerStatus] = []
@@ -87,7 +89,7 @@ async def test_restart_with_the_amp_on_still_goes_to_standby(
     stack = make_stack(power=True, zones=zones((True, "CD", -40.0), (False, "CD", -50.0)))
     await stack.start()
     amp = stack.amp_rig
-    assert amp.sent() == ["PW?", "ZM?", "MV?", "SI?", "Z2?"]
+    assert amp.sent() == ["PW?", "ZM?", "MV?", "SI?", "MS?", "Z2?"]
     desired = amp.amp.desired(MAIN)
     assert desired is not None and (desired.on, desired.input, desired.level) == (
         True,
@@ -207,3 +209,200 @@ async def test_a_session_on_one_zone_after_a_restart_in_standby_ends_in_standby(
     await stack.settle()
     assert amp.sets_since(0)[-1] == "PWSTANDBY"
     assert not amp.model.power
+
+
+# --- all_denon.toml: the Kitchen switch as main's surround mode, outdoor on Zone 2 ------------
+# architecture.md lists these Controller cases under tests/control/test_controller.py; that rig
+# is IR-only and `[amp.surround]` needs the serial driver, so they run here, end to end.
+
+KON, KOFF = "7CH STEREO", "STEREO"
+KITCHEN_ON = HaCommand("kitchen_speakers", on=True)
+KITCHEN_OFF = HaCommand("kitchen_speakers", on=False)
+RECORD_ON = HaCommand("record_player", on=True)
+RECORD_OFF = HaCommand("record_player", on=False)
+
+
+def modes_only(sent: list[str]) -> list[str]:
+    return [cmd for cmd in sent if cmd.startswith("MS")]
+
+
+def zone2_cmds(sent: list[str]) -> list[str]:
+    return [cmd for cmd in sent if cmd.startswith("Z2")]
+
+
+async def all_denon(make_stack: Callable[..., Stack], **amp: Any) -> Stack:
+    """Standby; main last on CD, Zone 2 last on DVD (so the AirPlay inputs are sent); every input
+    in STEREO (the fake's default)."""
+    amp.setdefault("zones", zones((False, "CD", -60.0), (False, "DVD", -60.0)))
+    return await make_stack(cfg=surround_config(), **amp).start()
+
+
+async def stereo_playing(make_stack: Callable[..., Stack]) -> Stack:
+    stack = await all_denon(make_stack)
+    await stack.post(ReceiverEvent("stereo", "volume", -15.0))
+    await stack.post(ReceiverEvent("stereo", "active_start"))
+    return stack
+
+
+def desired_mode(stack: Stack) -> str | None:
+    d = stack.amp_rig.amp.desired(MAIN)
+    assert d is not None
+    return d.surround
+
+
+async def test_stereo_start_plays_dvd_in_7ch_stereo(make_stack: Callable[..., Stack]) -> None:
+    stack = await stereo_playing(make_stack)
+    amp = stack.amp_rig
+    main = VolumeCurve.for_zone(stack.cfg.amp.zones[MAIN]).from_airplay(-15.0)
+    assert amp.sets_since(0) == ["PWON", "ZMON", "SIDVD", encode_level(MAIN, main), "MS7CH STEREO"]
+    assert amp.model.reported_mode == "5CH STEREO"
+    assert stack.controller.status.amp.zones[MAIN].surround == "5CH STEREO"
+    assert not amp.model.on(ZONE2)
+    assert desired_mode(stack) == KON
+
+
+async def test_kitchen_switch_changes_mains_mode_and_never_touches_zone2(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await stereo_playing(make_stack)
+    amp = stack.amp_rig
+    mark = amp.mark()
+    await stack.post(KITCHEN_OFF)
+    assert amp.sets_since(mark) == ["MSSTEREO"]
+    assert desired_mode(stack) == KOFF and not stack.controller.status.kitchen_on
+    await stack.post(KITCHEN_ON)
+    assert amp.sets_since(mark) == ["MSSTEREO", "MS7CH STEREO"]
+    assert zone2_cmds(amp.sent_since(mark)) == []
+    assert stack.controller.status.kitchen_on
+
+
+async def test_record_player_rereads_the_mode_and_release_parks_before_off(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await stereo_playing(make_stack)
+    amp = stack.amp_rig
+    mark = amp.mark()
+    await stack.post(RECORD_ON)
+    # Phono recalls its own mode (STEREO): read after the input change, then set.
+    assert amp.sent_since(mark) == ["SIPHONO", "MS?", "MS7CH STEREO"]
+    assert desired_mode(stack) == KON
+    await stack.post(KITCHEN_OFF)  # applies to the record player too
+    assert amp.sets_since(mark)[-1] == "MSSTEREO"
+    mark = amp.mark()
+    await stack.post(RECORD_OFF)  # back to Stereo (playing); a new session: kitchen on
+    assert amp.sent_since(mark) == ["SIDVD", "MS?"]  # DVD recalls 7CH STEREO (rule D)
+    assert stack.controller.status.kitchen_on
+    assert zone2_cmds(amp.sets_since(0)) == []
+
+    await stack.post(KITCHEN_OFF)
+    await stack.post(ReceiverEvent("stereo", "pause"))
+    mark = amp.mark()
+    await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
+    await stack.settle()
+    assert amp.sets_since(mark) == ["MS7CH STEREO", "ZMOFF", "PWSTANDBY"]  # park (D9)
+    assert desired_mode(stack) == KON
+    assert stack.controller.status.kitchen_on  # the session ended
+
+
+async def test_kitchen_off_while_idle_holds_for_the_next_start(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await all_denon(make_stack)
+    amp = stack.amp_rig
+    await stack.post(KITCHEN_OFF)
+    assert amp.sent() == ["PW?"]  # main held, nothing sent
+    await stack.post(ReceiverEvent("stereo", "active_start"))
+    assert desired_mode(stack) == KOFF
+    assert modes_only(amp.sets_since(0)) == []  # DVD is in STEREO already
+    await stack.post(ReceiverEvent("stereo", "active_end"))
+    await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
+    await stack.settle()
+    assert stack.controller.status.kitchen_on
+    mark = amp.mark()
+    await stack.post(ReceiverEvent("stereo", "active_start"))
+    assert desired_mode(stack) == KON
+    assert amp.sets_since(mark) == ["PWON", "ZMON"]  # parked in 7CH STEREO: no mode change
+
+
+async def test_kitchen_toggle_unholds_main_held_with_the_record_player(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await make_stack(
+        saved=record_saved(dbl(-50.0)),
+        cfg=surround_config(),
+        power=True,
+        zones=zones((True, "DVD", -50.0), (False, "CD", -50.0)),
+    ).start()
+    amp = stack.amp_rig
+    mark = amp.mark()
+    await stack.post(KITCHEN_OFF)
+    assert amp.sent_since(mark) == ["SIPHONO", "MS?"]  # Phono is in STEREO: nothing to set
+    await stack.post(KITCHEN_ON)
+    assert amp.sent_since(mark) == ["SIPHONO", "MS?", "MS7CH STEREO"]
+    assert zone2_cmds(amp.sets_since(0)) == []
+
+
+async def test_outdoor_alone_wakes_the_amp_for_zone2_and_ends_in_standby(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await all_denon(make_stack)
+    amp = stack.amp_rig
+    zone2 = VolumeCurve.for_zone(stack.cfg.amp.zones[ZONE2])
+    await stack.post(ReceiverEvent("outdoor", "volume", 0.0))
+    await stack.post(ReceiverEvent("outdoor", "active_start"))
+    assert amp.sets_since(0) == ["PWON", "Z2ON", "Z2CD", encode_level(ZONE2, zone2.cap_level)]
+    assert zone2.cap_level == dbl(-12.0)
+    assert not amp.model.on(MAIN)
+    mark = amp.mark()
+    await stack.post(ReceiverEvent("outdoor", "volume", -15.0))
+    assert amp.sets_since(mark) == [encode_level(ZONE2, zone2.from_airplay(-15.0))]
+    await stack.post(ReceiverEvent("outdoor", "pause"))
+    mark = amp.mark()
+    await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
+    await stack.settle()
+    assert amp.sets_since(mark) == ["Z2OFF", "PWSTANDBY"]
+
+
+async def test_outdoor_and_stereo_play_together_independently(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await stereo_playing(make_stack)
+    amp = stack.amp_rig
+    mark = amp.mark()
+    await stack.post(ReceiverEvent("outdoor", "active_start"))
+    assert [cmd for cmd in amp.sets_since(mark) if not cmd.startswith("Z2")] == []
+    await stack.post(KITCHEN_OFF)
+    await stack.post(ReceiverEvent("stereo", "pause"))
+    await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
+    await stack.settle()
+    assert amp.model.on(ZONE2) and not amp.model.on(MAIN)  # outdoor still playing
+    assert amp.model.power
+
+
+async def test_outdoor_volume_slider_moves_zone2_until_the_next_airplay_volume(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await stereo_playing(make_stack)
+    amp = stack.amp_rig
+    zone2 = VolumeCurve.for_zone(stack.cfg.amp.zones[ZONE2])
+    await stack.post(ReceiverEvent("outdoor", "volume", -15.0))
+    await stack.post(ReceiverEvent("outdoor", "active_start"))
+    main_level = amp.model.zones[MAIN].level
+    mark = amp.mark()
+    await stack.post(HaCommand("zone2_volume", pct=25.0))
+    assert amp.sets_since(mark) == [encode_level(ZONE2, zone2.from_pct(25.0))]
+    assert amp.model.zones[MAIN].level == main_level  # the slider controls Zone 2 only
+    assert stack.controller.status.zone2_volume_pct == zone2.to_pct(zone2.from_pct(25.0))
+    await stack.post(ReceiverEvent("outdoor", "volume", -15.0))
+    assert amp.model.zones[ZONE2].level == zone2.from_airplay(-15.0)  # AirPlay takes over
+    assert stack.controller.status.zone2_volume_pct == zone2.to_pct(zone2.from_airplay(-15.0))
+
+
+async def test_outdoor_volume_slider_while_idle_sends_nothing(
+    make_stack: Callable[..., Stack],
+) -> None:
+    stack = await all_denon(make_stack)
+    await stack.post(HaCommand("zone2_volume", pct=50.0))
+    assert stack.amp_rig.sent() == ["PW?"]
+    zone2 = VolumeCurve.for_zone(stack.cfg.amp.zones[ZONE2])
+    assert stack.controller.status.zone2_volume_pct == zone2.to_pct(zone2.from_pct(50.0))

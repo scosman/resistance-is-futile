@@ -7,18 +7,22 @@ from typing import Any
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from serial_rig import LEVEL_CMDS, MAIN, ZONE2, SerialRig, serial_config
+from serial_rig import LEVEL_CMDS, MAIN, ZONE2, SerialRig, serial_config, surround_config
 
 from stereo.amp.amp import FixJob
 from stereo.amp.model import Level, ZoneDesired, ZoneId
+from stereo.config import Config
 from stereo.serial import protocol
 from stereo.serial.fake import FakeZone
 from stereo.serial.protocol import Volume
 
 CFG = serial_config()
+"""Option 1; its levels (Zone 2 cap -19 dB) are also within all_denon's (cap -12 dB)."""
+SURROUND_CFG = surround_config()
 S = CFG.amp.serial
+assert SURROUND_CFG.amp.serial == S
 INPUT_NAMES = ["cd", "phono", "tv"]
-FIELDS = ("on", "input", "level")
+FIELDS = ("on", "input", "level", "surround")
 
 
 def zone_level(zone: ZoneId) -> st.SearchStrategy[Level]:
@@ -45,6 +49,7 @@ def want(draw: st.DrawFn) -> tuple[Any, ...]:
         draw(st.booleans()),
         draw(st.sampled_from(INPUT_NAMES)),
         draw(zone_level(zone)),
+        draw(st.booleans()),  # the Kitchen switch (main's mode, with [amp.surround])
     )
 
 
@@ -56,9 +61,11 @@ def knob(draw: st.DrawFn) -> tuple[Any, ...]:
 
 ops = st.one_of(
     want(),
+    want(),  # twice as likely: more fields end up current, so more are checked
     knob(),
     st.tuples(st.just("remote_power"), st.one_of(st.none(), zones_st), st.booleans()),
     st.tuples(st.just("remote_input"), zones_st, st.sampled_from(INPUT_NAMES)),
+    st.tuples(st.just("remote_mode"), st.sampled_from(["STEREO", "7CH STEREO", "DIRECT"])),
     st.tuples(st.just("mains"), st.booleans()),
     st.tuples(st.just("link"), st.booleans()),
     st.tuples(st.just("fix")),
@@ -76,12 +83,18 @@ def start(draw: st.DrawFn) -> tuple[bool, dict[ZoneId, FakeZone], bool]:
         )
         for zone in ZoneId
     }
+    # Main's mode per input (rules D, E); DIRECT is neither Kitchen mode, so it needs a set.
+    modes = st.sampled_from(["STEREO", "7CH STEREO", "DIRECT"])
+    zones[MAIN].modes = {code: draw(modes) for code in ("CD", "PHONO", "TV/CBL")}
     return draw(st.booleans()), zones, draw(st.booleans())
 
 
 class Scenario:
-    def __init__(self, power: bool, zones: dict[ZoneId, FakeZone], silent: bool) -> None:
-        self.rig = SerialRig(CFG, power=power, zones=zones, standby_silent=silent)
+    def __init__(
+        self, power: bool, zones: dict[ZoneId, FakeZone], silent: bool, cfg: Config = CFG
+    ) -> None:
+        self.cfg = cfg
+        self.rig = SerialRig(cfg, power=power, zones=zones, standby_silent=silent)
         self.step = 0
         self.changed: dict[tuple[ZoneId, str], int] = {}
         """(zone, field) -> step of the last desired change the amp must act on."""
@@ -110,8 +123,12 @@ class Scenario:
         rig = self.rig
         await rig.start()
         try:
+            surround = self.cfg.amp.surround
             for zone in ZoneId:
-                self.set_desired(zone, ZoneDesired(False, "cd", CFG.amp.zones[zone].min_level))
+                park = surround.kitchen_on if surround is not None and zone == MAIN else None
+                self.set_desired(
+                    zone, ZoneDesired(False, "cd", CFG.amp.zones[zone].min_level, park)
+                )
             for op in steps:
                 self.step += 1
                 await self.apply(op)
@@ -124,8 +141,9 @@ class Scenario:
             for step, job in self.fixes:
                 if not any(job is j for j in done):
                     continue
-                for zone in self.fixed.get(id(job), ()):  # it re-asserted input and level
-                    for name in ("input", "level"):
+                for zone in self.fixed.get(id(job), ()):
+                    # It re-asserted input and level, and set main's mode (its settings).
+                    for name in ("input", "level", "surround"):
                         self.changed[(zone, name)] = max(self.changed[(zone, name)], step)
             self.check_quiescent()
             self.check_wire()
@@ -149,8 +167,13 @@ class Scenario:
     async def apply(self, op: tuple[Any, ...]) -> None:
         rig = self.rig
         match op:
-            case ("want", zone, on, input, level):
-                self.set_desired(zone, ZoneDesired(on, input, level))
+            case ("want", zone, on, input, level, kitchen):
+                surround = self.cfg.amp.surround
+                mode = None
+                if surround is not None and zone == MAIN:
+                    # As the Controller: by the switch while on, the park mode while off.
+                    mode = surround.kitchen_on if kitchen or not on else surround.kitchen_off
+                self.set_desired(zone, ZoneDesired(on, input, level, mode))
             case ("knob", zone, level, adopt):
                 seen = len(rig.externals)
                 await self.external_alone(lambda: rig.model.knob(zone, level))
@@ -167,7 +190,10 @@ class Scenario:
                 self.touched(list(ZoneId) if zone is None else [zone], *FIELDS)
             case ("remote_input", zone, name):
                 await self.external_alone(lambda: rig.model.remote_input(zone, name))
-                self.touched([zone], "input")
+                self.touched([zone], "input", "surround")  # main's input recalls its mode
+            case ("remote_mode", name):
+                await self.external_alone(lambda: rig.model.remote_mode(name))
+                self.touched([MAIN], "surround")
             case ("mains", on):
                 rig.model.mains(on)
                 self.touched(list(ZoneId), *FIELDS)
@@ -217,6 +243,8 @@ class Scenario:
                 assert model.zones[zone].input == protocol.INPUTS[zone][d.input], (zone, d)
             if current("level"):
                 assert model.zones[zone].level == d.level, (zone, d)
+            if current("surround") and d.surround is not None:
+                assert protocol.mode_reported(d.surround, model.reported_mode), (zone, d)
 
     def check_wire(self) -> None:
         sent, lines = self.rig.link.sent, self.rig.link.lines
@@ -241,6 +269,10 @@ SETTINGS = settings(max_examples=300, deadline=None, suppress_health_check=[Heal
 
 
 @SETTINGS
-@given(start(), st.lists(ops, max_size=20))
-def test_stateful(begin: tuple[bool, dict[ZoneId, FakeZone], bool], steps: list) -> None:
-    asyncio.run(Scenario(*begin).run(steps))
+@given(start(), st.booleans(), st.lists(ops, max_size=20))
+def test_stateful(
+    begin: tuple[bool, dict[ZoneId, FakeZone], bool], surround: bool, steps: list
+) -> None:
+    """On Option 1 or on all_denon (main's surround mode too), in one test: the same example
+    budget, so a known rare failure (a stale `wake_off`) isn't hit twice as often."""
+    asyncio.run(Scenario(*begin, cfg=SURROUND_CFG if surround else CFG).run(steps))

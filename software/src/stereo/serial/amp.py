@@ -1,10 +1,17 @@
 """`SerialAmp`: the AVR-888 over its UART, behind the `Amp` interface.
 
 The state is what the amp reports: every line it sends (a reply or its own event) updates it.
-Commands are edge-triggered: a field (zone power, input, level) is sent only when the
-Controller's desired value for it changes, plus the deliberate re-asserts (a power-on re-asserts
-input and level; Fix re-asserts input and level of the zones that are on). A change made at the
-amp is reported (`on_external`) and never undone.
+Commands are edge-triggered: a field (zone power, input, level, main's surround mode) is sent
+only when the Controller's desired value for it changes, plus the deliberate re-asserts (a
+power-on re-asserts input, level and mode; Fix re-asserts input and level of the zones that are
+on, and sets the per-mode amp settings). A change made at the amp is reported (`on_external`)
+and never undone; a mode changed at the amp is only shown (state), not reported.
+
+Main's surround mode: the amp keeps one per input and recalls it with the input, and an input
+change brings no mode line if the two inputs' modes match (protocol rules D, E), so after every
+input change and every power-on the mode is read (`MS?`) before it is set. Before main goes
+off, its park mode is set (the Controller's desired-off `surround`), so the next power-on needs
+no mode change.
 
 One command in flight, at least `min_gap_ms` apart, nothing but `PWON`/`PW?` within `settle_s`
 of a `PWON`. A set is confirmed by the amp's matching line; without one, a query decides
@@ -20,8 +27,9 @@ import asyncio
 import dataclasses
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Literal
 
 from stereo.amp.amp import AmpCallbacks, AmpJob, FixJob, JobOutcome, NightlyJob
 from stereo.amp.driver import SafetyError
@@ -35,15 +43,18 @@ from stereo.amp.model import (
     db_to_level,
 )
 from stereo.clock import Clock, TimerHandle
-from stereo.config import Config
+from stereo.config import Config, SurroundModeConfig
 from stereo.serial import protocol
 from stereo.serial.link import Link, LinkDown
 from stereo.serial.protocol import (
+    ChannelLevel,
     Input,
     Message,
     Mute,
     Power,
     Query,
+    RoomEq,
+    SurroundMode,
     Unknown,
     Volume,
     ZonePower,
@@ -59,6 +70,7 @@ _ALWAYS_ALLOWED = ("PWON", "PW?")
 """The only commands sent within the settle after a `PWON`."""
 
 type _ZoneKind = type[ZonePower] | type[Input] | type[Volume]
+type _ModeReason = Literal["switch", "input", "power-on", "park", "fix"]
 
 
 @dataclass
@@ -78,6 +90,12 @@ class _ZoneWant:
     on: _Field[bool] = field(default_factory=_Field)
     input: _Field[str] = field(default_factory=_Field)
     level: _Field[Level] = field(default_factory=_Field)
+    surround: _Field[str] = field(default_factory=_Field)
+    """Main only: the surround mode (None: no mode control)."""
+    surround_stale: bool = False
+    """The reported mode may be old (an input change, a power-on): read `MS?` first."""
+    surround_reason: _ModeReason = "switch"
+    """Why the mode is pending, for the log."""
     desired: ZoneDesired | None = None
     wake_off: bool = False
     """Was off before a `PWON` we sent and isn't wanted on: switch it off again if the wake
@@ -107,6 +125,8 @@ class _Rest:
 class _FixRun:
     job: FixJob
     read: bool = False
+    settings: bool = False
+    """The per-mode amp settings were applied (or skipped)."""
 
 
 def _of(kind: _ZoneKind, zone: ZoneId) -> Callable[[Message], bool]:
@@ -121,8 +141,30 @@ def _is_zone2(m: Message) -> bool:
     return getattr(m, "zone", None) == ZoneId.ZONE2
 
 
+def _is_mode(mode: str) -> Callable[[Message], bool]:
+    """The line confirming `mode`: the amp first repeats the old mode (rule G)."""
+    return lambda m: isinstance(m, SurroundMode) and protocol.mode_reported(mode, m.name)
+
+
+def _is_any_mode(m: Message) -> bool:
+    return isinstance(m, SurroundMode)
+
+
+def _is_channel_level(m: Message) -> bool:
+    return isinstance(m, ChannelLevel)
+
+
+def _is_room_eq(m: Message) -> bool:
+    return isinstance(m, RoomEq)
+
+
 _QUERIES: dict[_ZoneKind, Query] = {ZonePower: "ZM", Input: "SI", Volume: "MV"}
-_MAIN_READ: tuple[tuple[Query, _ZoneKind], ...] = (("ZM", ZonePower), ("MV", Volume), ("SI", Input))
+_MAIN_READ: tuple[tuple[Query, Callable[[Message], bool]], ...] = (
+    ("ZM", _of(ZonePower, ZoneId.MAIN)),
+    ("MV", _of(Volume, ZoneId.MAIN)),
+    ("SI", _of(Input, ZoneId.MAIN)),
+    ("MS", _is_any_mode),
+)
 
 
 class SerialAmp:
@@ -245,14 +287,19 @@ class SerialAmp:
             raise ValueError(f"{zone} has no input {d.input!r}")
         w = self._want[zone]
         if d.on and w.on.want is not True:
-            # A power-on re-asserts power, input and level (each is sent only where the amp
-            # differs), so an off and on again that coalesced still wakes the amp.
-            w.on.done = w.input.done = w.level.done = None
+            # A power-on re-asserts power, input, level and mode (each is sent only where the
+            # amp differs), so an off and on again that coalesced still wakes the amp. Main can
+            # come on with the chassis already on (ZMON alone, no full read): read its mode.
+            w.on.done = w.input.done = w.level.done = w.surround.done = None
+            w.surround_stale, w.surround_reason = True, "power-on"
+        elif d.surround != w.surround.want:
+            w.surround_reason = "switch"
         if w.on.want is True and not d.on:
             w.off_edge = True
         elif d.on:
             w.off_edge = w.wake_off = False
         w.on.want, w.input.want, w.level.want = d.on, d.input, d.level
+        w.surround.want = d.surround
         w.desired = d
 
     def _poke(self) -> None:
@@ -282,6 +329,10 @@ class SerialAmp:
             return None
         for zone in ZoneId:
             if await self._zone_step(zone):
+                return None
+        for run in self._fixes:
+            if run.read and not run.settings:
+                await self._apply_settings(run)
                 return None
         if self._standby_due:
             self._standby_due = False
@@ -329,7 +380,7 @@ class SerialAmp:
             outcome: JobOutcome
             if give_up:
                 outcome = "dropped"
-            elif run.read and not any(self._fix_open(zone) for zone in run.job.zones):
+            elif run.read and run.settings and not any(self._fix_open(z) for z in run.job.zones):
                 outcome = "done"
             else:
                 continue
@@ -339,7 +390,7 @@ class SerialAmp:
 
     def _fix_open(self, zone: ZoneId) -> bool:
         w = self._want[zone]
-        return w.on.want is True and (w.input.pending or w.level.pending)
+        return w.on.want is True and (w.input.pending or w.level.pending or w.surround.pending)
 
     def _reassert_fixes(self) -> None:
         """After a Fix's read: every listed zone that is on and desired on gets its input and
@@ -356,8 +407,9 @@ class SerialAmp:
     # --- per zone ------------------------------------------------------------------------
 
     async def _zone_step(self, zone: ZoneId) -> bool:
-        """The zone's next command, if any: on, input, level; for a zone desired off, its level
-        (the resume level, only while it's on) and then off. True if something was sent."""
+        """The zone's next command, if any: on, input, level, mode; for a zone desired off, its
+        level (the resume level, only while it's on), its park mode and then off. True if
+        something was sent."""
         w = self._want[zone]
         z = self._state.zones[zone]
         if w.wake_off:
@@ -365,11 +417,12 @@ class SerialAmp:
             if z.on is True and w.on.want is None:
                 # Held: the Controller has asked nothing, so the field is a scratch one.
                 cmd = protocol.encode_zone_power(zone, False)
-                await self._set(zone, _Field[bool](), False, cmd, ZonePower)
+                await self._set_zone(zone, _Field[bool](), False, cmd, ZonePower)
                 self._standby_due = True
                 return True
             if z.on is True:
-                w.on.done = w.level.done = None  # off again the usual way: resume level, then off
+                # Off again the usual way: resume level, park mode, then off.
+                w.on.done = w.level.done = w.surround.done = None
         if w.on.want is None:
             return False  # held: the Controller has asked nothing yet
         if w.on.want:
@@ -379,8 +432,9 @@ class SerialAmp:
                 w.on.done = True
             if z.on is False:
                 # Switched off at the amp: it stays off until its next power-on, which sets
-                # input and level again; nothing is sent to a zone that is off.
+                # input, level and mode again; nothing is sent to a zone that is off.
                 w.input.done, w.level.done = w.input.want, w.level.want
+                w.surround.done = w.surround.want
                 return False
             if w.input.pending:
                 if z.input != w.input.want:
@@ -390,12 +444,20 @@ class SerialAmp:
                 if not self._reports_level(zone, w.level.want):
                     return await self._set_level(zone, w.level.want)
                 w.level.done = w.level.want
-            return False
+            return w.surround.pending and await self._surround_step(zone, w.surround_reason)
         w.input.done = w.input.want  # an input for a zone going off is set at its next power-on
         if w.level.pending:
             if z.on is True and not self._reports_level(zone, w.level.want):
                 return await self._set_level(zone, w.level.want)
             w.level.done = w.level.want
+        if w.surround.pending:
+            # The park mode, before the zone goes off (D9); only on the way off: a zone that is
+            # off, or was switched on at the amp, gets nothing.
+            if z.on is True and w.on.pending:
+                if await self._surround_step(zone, "park"):
+                    return True
+            else:
+                w.surround.done = w.surround.want
         if w.on.pending:
             if z.on is not False:
                 sent = await self._set_zone_power(zone, False)
@@ -411,15 +473,38 @@ class SerialAmp:
         reported = self._state.zones[zone].level
         return reported.exact and reported.lo == level
 
+    async def _surround_step(self, zone: ZoneId, reason: _ModeReason) -> bool:
+        """Main's pending mode: read it if stale, set it if the amp reports another, else it is
+        done. True if something was sent."""
+        assert zone == ZoneId.MAIN, "surround mode is main only"
+        w = self._want[zone]
+        assert w.surround.want is not None
+        if w.surround_stale:
+            w.surround_stale = False
+            if not await self._query_surround():
+                log.info("no reply to a query", extra={"query": "MS"})
+            return True
+        if not protocol.mode_reported(w.surround.want, self._state.zones[zone].surround):
+            await self._set_surround(w.surround, w.surround.want, reason)
+            return True
+        w.surround.done = w.surround.want
+        return False
+
     async def _set_zone_power(self, zone: ZoneId, on: bool) -> bool:
         cmd = protocol.encode_zone_power(zone, on)
-        await self._set(zone, self._want[zone].on, on, cmd, ZonePower)
+        await self._set_zone(zone, self._want[zone].on, on, cmd, ZonePower)
         return True
 
     async def _set_input(self, zone: ZoneId, name: str | None) -> bool:
         assert name is not None
         cmd = protocol.encode_input(zone, name)
-        await self._set(zone, self._want[zone].input, name, cmd, Input)
+        w = self._want[zone]
+        await self._set_zone(zone, w.input, name, cmd, Input)
+        if zone == ZoneId.MAIN and w.surround.want is not None:
+            # The input recalls its own mode (rule D); with the same mode there is no line
+            # (rule E), so read it.
+            w.surround.done = None
+            w.surround_stale, w.surround_reason = True, "input"
         return True
 
     async def _set_level(self, zone: ZoneId, level: Level | None) -> bool:
@@ -428,23 +513,63 @@ class SerialAmp:
         if level > cap:
             raise SafetyError(f"{zone}: {level / 2} dB is above the cap ({cap / 2} dB)")
         cmd = protocol.encode_level(zone, level)
-        await self._set(zone, self._want[zone].level, level, cmd, Volume)
+        await self._set_zone(zone, self._want[zone].level, level, cmd, Volume)
         return True
 
-    async def _set[T](
+    async def _set_surround(self, f: _Field[str], mode: str, reason: _ModeReason) -> None:
+        log.info("surround mode", extra={"zone": ZoneId.MAIN, "mode": mode, "reason": reason})
+        await self._set(
+            ZoneId.MAIN,
+            f,
+            mode,
+            protocol.encode_mode(mode),
+            _is_mode(mode),
+            lambda: protocol.mode_reported(mode, self._state.zones[ZoneId.MAIN].surround),
+            self._query_surround,
+            timeout_s=self._s.mode_timeout_s,
+        )
+
+    async def _query_surround(self) -> bool:
+        return bool(await self._command(protocol.encode_query("MS"), _is_any_mode))
+
+    async def _set_zone[T](
         self, zone: ZoneId, f: _Field[T], value: T, cmd: str, kind: _ZoneKind
     ) -> None:
-        """Send and confirm. The amp's line is the truth even if it differs from what was sent
-        (the knob or the amp's Volume Limit won); the field is done with the value sent, so a
-        newer desired value is sent next."""
+        """`_set` for a zone's power, input or level."""
+        await self._set(
+            zone,
+            f,
+            value,
+            cmd,
+            _of(kind, zone),
+            lambda: self._reports(zone, kind, value),
+            lambda: self._query(zone, kind),
+        )
+
+    async def _set[T](
+        self,
+        zone: ZoneId,
+        f: _Field[T],
+        value: T,
+        cmd: str,
+        matches: Callable[[Message], bool],
+        reports: Callable[[], bool],
+        query: Callable[[], Awaitable[bool]],
+        *,
+        timeout_s: float | None = None,
+    ) -> None:
+        """Send and confirm (`matches`: the confirming line; `query`: ask the amp, True if it
+        answered; `reports`: the amp's state now shows `value`). The amp's line is the truth
+        even if it differs from what was sent (the knob or the amp's Volume Limit won); the
+        field is done with the value sent, so a newer desired value is sent next."""
         for _ in range(1 + self._s.retries):
-            if await self._command(cmd, _of(kind, zone)):
+            if await self._command(cmd, matches, timeout_s=timeout_s):
                 f.done = value
                 return
-            if not await self._query(zone, kind):
+            if not await query():
                 self._amp_absent(f"no reply to a query after {cmd}")
                 return
-            if self._reports(zone, kind, value):
+            if reports():
                 f.done = value
                 return
         log.warning("set not confirmed", extra={"zone": zone, "cmd": cmd})
@@ -472,6 +597,75 @@ class SerialAmp:
             timeout_s=self._s.z2_collect_ms / 1000,
             collect=True,
         )
+
+    # --- Fix: the per-mode amp settings ----------------------------------------------------
+
+    async def _apply_settings(self, run: _FixRun) -> None:
+        """The channel levels and Room EQ the amp keeps per surround mode (`[amp.surround]`):
+        the other mode's, then the desired mode's, so it ends in the desired mode. Main must be
+        on (the amp ignores them otherwise) and desired on."""
+        try:
+            surround = self._amp_cfg.surround
+            w = self._want[ZoneId.MAIN]
+            want = w.surround.want
+            if ZoneId.MAIN not in run.job.zones or surround is None or want is None:
+                return
+            if self._state.zones[ZoneId.MAIN].on is not True:
+                log.info("amp settings need main on")
+                return
+            if w.on.want is not True:
+                return
+            other = surround.kitchen_off if want == surround.kitchen_on else surround.kitchen_on
+            for mode in (other, want):
+                if not await self._apply_mode_settings(mode, surround.modes.get(mode)):
+                    return  # the amp stopped answering
+            reported = self._state.zones[ZoneId.MAIN].surround
+            w.surround.done = want if protocol.mode_reported(want, reported) else None
+        finally:
+            run.settings = True
+
+    async def _apply_mode_settings(self, mode: str, cfg: SurroundModeConfig | None) -> bool:
+        """`mode`, then its configured settings where the amp differs. False if the amp
+        stopped answering."""
+        if not protocol.mode_reported(mode, self._state.zones[ZoneId.MAIN].surround):
+            await self._set_surround(_Field[str](), mode, "fix")
+            if self._absent:
+                return False
+            if not protocol.mode_reported(mode, self._state.zones[ZoneId.MAIN].surround):
+                # Not in that mode ("set not confirmed"): its settings would land on another.
+                return True
+        sent: list[str] = []
+        if cfg is not None and cfg.levels:
+            reported = await self._read_channel_levels()
+            for channel, level in cfg.levels.items():
+                if channel in reported and reported[channel] == level:
+                    continue
+                cmd = protocol.encode_channel_level(channel, level)
+                sent.append(cmd)
+                echo = await self._command(
+                    cmd, lambda m, ch=channel: isinstance(m, ChannelLevel) and m.channel == ch
+                )
+                if not echo and (await self._read_channel_levels()).get(channel) != level:
+                    log.warning("channel level not confirmed", extra={"mode": mode, "cmd": cmd})
+        if cfg is not None and cfg.room_eq is not None:
+            replies = await self._command(protocol.ROOM_EQ_QUERY, _is_room_eq)
+            if not (replies and isinstance(replies[0], RoomEq) and replies[0].value == cfg.room_eq):
+                cmd = protocol.encode_room_eq(cfg.room_eq)
+                sent.append(cmd)
+                if not await self._command(cmd, _is_room_eq):
+                    log.warning("room eq not confirmed", extra={"mode": mode, "cmd": cmd})
+        log.info("amp settings", extra={"mode": mode, "sent": sent})
+        return True
+
+    async def _read_channel_levels(self) -> dict[str, Level | None]:
+        """`CV?`: every channel's level in the current mode (several lines)."""
+        replies = await self._command(
+            protocol.encode_query("CV"),
+            _is_channel_level,
+            timeout_s=self._s.cv_collect_ms / 1000,
+            collect=True,
+        )
+        return {m.channel: m.level for m in replies if isinstance(m, ChannelLevel)}
 
     # --- standby and power ---------------------------------------------------------------
 
@@ -514,7 +708,7 @@ class SerialAmp:
         await self._read_all()
 
     async def _read_all(self) -> None:
-        """The full state: `PW?`, then (if on) `ZM?`, `MV?`, `SI?` and `Z2?`."""
+        """The full state: `PW?`, then (if on) `ZM?`, `MV?`, `SI?`, `MS?` and `Z2?`."""
         self._read_pending = False
         await self._sleep_until(self._ready_at)
         fresh = self._link_fresh
@@ -534,8 +728,8 @@ class SerialAmp:
             if not self._amp_power:
                 self._standby_unknown()
                 return
-            for what, kind in _MAIN_READ:
-                if not await self._command(protocol.encode_query(what), _of(kind, ZoneId.MAIN)):
+            for what, matches in _MAIN_READ:
+                if not await self._command(protocol.encode_query(what), matches):
                     log.info("no reply to a query", extra={"query": what})
             if not await self._collect_z2():
                 log.info("no reply to a query", extra={"query": "Z2"})
@@ -700,6 +894,15 @@ class SerialAmp:
                 return self._update_zone(zone, input=name)
             case Mute(zone, on):
                 log.debug("mute", extra={"zone": zone, "on": on})
+            case SurroundMode(name):
+                # Shown, never reported as a change at the amp: a mode changed there is not
+                # adopted (D8), and the service sets its own at its next edge.
+                self._update_zone(ZoneId.MAIN, surround=name)
+            case ChannelLevel(channel, level):
+                # After every mode change (rules B, C); only Fix reads them (its own wait).
+                log.debug("channel level", extra={"channel": channel, "level": level})
+            case RoomEq(value):
+                log.debug("room eq", extra={"value": value})
             case Unknown(raw):
                 log.debug("ignored line", extra={"line": raw})
         return None
@@ -773,11 +976,12 @@ class SerialAmp:
 
 
 def describe(state: AmpState) -> str:
-    """One line, e.g. `main=on,cd,-40.0dB zone2=off,?,?`."""
+    """One line, e.g. `main=on,dvd,-40.0dB,5CH STEREO zone2=off,?,?` (the mode when known)."""
 
     def zone(z: ZoneState) -> str:
         power = {True: "on", False: "off", None: "?"}[z.on]
         level = f"{z.level.lo / 2:.1f}dB" if z.level.exact else "?"
-        return f"{power},{z.input or '?'},{level}"
+        mode = "" if z.surround is None else f",{z.surround}"
+        return f"{power},{z.input or '?'},{level}{mode}"
 
     return " ".join(f"{name}={zone(z)}" for name, z in state.zones.items())

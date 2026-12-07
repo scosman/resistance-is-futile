@@ -163,11 +163,11 @@ def test_check_command_accepts(cmd: str) -> None:
 async def test_query_reads_the_state_and_sends_only_queries() -> None:
     rig = ToolRig(zones=zones(main=(True, "CD", -40.0), zone2=(False, "DVD", -50.0)))
     state = await rig.run(tools.query(rig.bench, rig.cfg))
-    assert rig.sent() == ["PW?", "ZM?", "MV?", "SI?", "Z2?"]
+    assert rig.sent() == ["PW?", "ZM?", "MV?", "SI?", "MS?", "Z2?"]
     assert state.zones[MAIN].on and state.zones[MAIN].level.lo == dbl(-40)
     assert rig.lines()[-3:] == [
         "amp: on",
-        "main: on, input cd, -40.0 dB",
+        "main: on, input cd, -40.0 dB, mode STEREO",
         "zone2: off, input dvd, -50.0 dB",
     ]
     assert "tx  PW?" in rig.lines() and "rx  Z2DVD  zone2 input dvd" in rig.lines()
@@ -271,14 +271,17 @@ async def test_test_volume_jumps_both_zones_then_queries() -> None:
     )
     assert rig.sets() == ["MV30", "MV40", "MV20", "MV35", "Z230", "Z240", "Z220", "Z235"]
     assert rig.sent()[:3] == ["PW?", "ZM?", "Z2?"]
-    assert rig.sent()[-5:] == ["PW?", "ZM?", "MV?", "SI?", "Z2?"]  # the final query
+    assert rig.sent()[-6:] == ["PW?", "ZM?", "MV?", "SI?", "MS?", "Z2?"]  # the final query
     assert results == {
         MAIN: [pytest.approx(0.02)] * 4,
         ZONE2: [pytest.approx(0.02)] * 4,
     }
     assert rig.model.zones[MAIN].level == rig.model.zones[ZONE2].level == dbl(-45)
     assert "zone2 -60.0 dB (Z220): confirmed in 20 ms" in rig.lines()
-    assert rig.lines()[-2:] == ["main: on, input dvd, -45.0 dB", "zone2: on, input cd, -45.0 dB"]
+    assert rig.lines()[-2:] == [
+        "main: on, input dvd, -45.0 dB, mode STEREO",
+        "zone2: on, input cd, -45.0 dB",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -400,4 +403,4 @@ async def test_query_over_a_pty(tmp_path: Path) -> None:
         await link.stop()
         pty.close()
     assert state.zones[MAIN].on and state.zones[MAIN].input == "dvd"
-    assert out[-3].endswith("main: on, input dvd, -50.0 dB")
+    assert out[-3].endswith("main: on, input dvd, -50.0 dB, mode STEREO")

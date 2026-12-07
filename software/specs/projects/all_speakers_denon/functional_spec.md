@@ -26,7 +26,7 @@ The coding runs in a new session. These are the user's decisions; do not ask the
 | D10 | Outdoor volume: the "Outdoor Speakers" AirPlay volume maps to the Zone 2 level through the Zone 2 curve (the same as "Stereo" → main). Zone 2 curve: `min_db` -70, `cap_db` **-12** (up from -19), tuned live. |
 | D11 | Outdoor standby: the same 5 min timeout as main (`schedule.standby_delay_s`) after a pause or stop, then Zone 2 off. |
 | D12 | The record player plays in the main zone only (JBLs, plus the kitchen through the mode). Not outdoors. |
-| D13 | No "Outdoor Speakers" HA switch: outdoor is AirPlay only. The user changes the HomeKit "outdoor speakers off at 9 pm" automation to "pause at 8 pm" and adds "pause at 9:30" (HomeKit, the user's work). |
+| D13 | No "Outdoor Speakers" HA switch: outdoor on/off is AirPlay only. The user changes the HomeKit "outdoor speakers off at 9 pm" automation to "pause at 8 pm" and adds "pause at 9:30" (HomeKit, the user's work). **Amended 2026-12-07 (the user):** an HA **"Outdoor volume"** slider sets the Zone 2 level, just like the indoor "Volume" slider sets main's (see Home Assistant below). Still no outdoor switch. |
 | D14 | No latency correction between indoor (optical, DSP) and outdoor (analog Zone 2): about 5–10 ms, and the two areas do not overlap (unlike kitchen and JBLs). Revisit only if the user notices. |
 | D15 | Remove the outdoor plug code (`OutdoorController`, `HomebridgeRest`, `kind = "outdoor"`, `[homebridge]`, the `HOMEBRIDGE_TOKEN` doctor check) — **after** the live test passes, in the deployment phase. |
 | D16 | Config: a new live config `config/all_denon.toml`. `option1.toml` (and `live.toml`, which includes it) stays as the rollback to the current wiring until the deployment phase. Delete `option2.toml` (the user dropped Option 2). |
@@ -79,7 +79,7 @@ If the amp does not confirm a mode set (no matching `MS` line), the service quer
 - The chassis goes to standby when no zone is on or wanted on (existing driver rule), so outdoor alone wakes the amp and its end puts it back to standby.
 - Independent of main: "Stereo" and "Outdoor Speakers" can play together (D18). The Kitchen switch does not affect Zone 2. The record player does not take Zone 2 (D12).
 - A Zone 2 level change at the amp (remote) is adopted into its level target (clamped to the curve), as main's is today.
-- HA: the existing "Zone 2 power / volume / input" sensors now show the outdoor zone; "Outdoor Speakers playing" appears through the existing per-target binary sensor.
+- HA: the existing "Zone 2 power / volume / input" sensors now show the outdoor zone; "Outdoor Speakers playing" appears through the existing per-target binary sensor; the new "Outdoor volume" slider (below) sets the Zone 2 level.
 
 ### Amp settings (Fix only)
 
@@ -96,7 +96,12 @@ Start values (D7): `7CH STEREO`: FL 0, FR 0, SL -6, SR -6, Room EQ OFF. `STEREO`
 ### Home Assistant
 
 - New sensor **"Main surround mode"** (`sensor.stereo_main_surround`, state topic `stereo/main/surround`): the mode the amp reports for main (e.g. `5CH STEREO`, `STEREO`), or unknown.
-- No other entity changes. The Kitchen Speakers switch keeps its topics.
+- New slider **"Outdoor volume"** (`number.stereo_outdoor_volume`, 0–100 %, command topic `stereo/cmd/outdoor_volume`, state topic `stereo/zone2/pct`; D13 as amended). It works like the indoor "Volume" slider (`number.stereo_volume`), on Zone 2 and its curve (0 % = `min_db` -70 dB, 100 % = `cap_db`):
+  - It sets Zone 2's level target. While "Outdoor Speakers" has Zone 2 (playing or paused), the level is sent at once; the next "Outdoor Speakers" AirPlay volume event takes over again (one volume per zone, as indoors).
+  - Idle (Zone 2 off), nothing is sent; the next outdoor start comes on at its AirPlay volume (as the indoor slider while idle).
+  - Its state is Zone 2's level target on the same scale: it follows the outdoor AirPlay volume and a Zone 2 level change at the amp.
+  - It exists only when Zone 2 has its own target (`all_denon.toml`). With `option1.toml` (the rollback) Zone 2 is the kitchen and follows main at an offset: no slider there.
+- No other entity changes. The Kitchen Speakers switch keeps its topics. No outdoor switch (D13).
 
 ## Configuration
 
@@ -130,7 +135,7 @@ Rollback (until the deployment phase): set `STEREO_CONFIG` back to `config/live.
 
 - Serial control of Speaker A/B and Amp Assign (D2).
 - Indoor/outdoor latency correction (D14).
-- An HA switch or volume for outdoor (D13; the "Zone 2 volume" P2 slider stays unimplemented).
+- An HA switch for outdoor (D13). (The outdoor volume slider is in scope since 2026-12-07: Home Assistant above.)
 - The record player outdoors (D12).
 - Zone 2 channel trims (`Z2CVFL`/`FR`): not needed; the curve sets the level.
 - HomeKit / HA automation changes (the user's work; listed in the runbook).
