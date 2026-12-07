@@ -1,0 +1,23 @@
+---
+status: complete
+---
+
+# Implementation Plan: All speakers on the Denon
+
+Specs: [`functional_spec.md`](functional_spec.md) (decisions D1–D18), [`architecture.md`](architecture.md), [`live_runbook.md`](live_runbook.md). All coding on the branch **`all-speakers-denon`** (D17). Do not deploy, restart the service or touch the container in the coding phases.
+
+## Phases
+
+- [ ] Phase 1: **Protocol, model, fake, config.** `ZoneState.surround` / `ZoneDesired.surround`; `serial/protocol.py` (MS, CV, PSROOM EQ parse/encode, `SETTABLE_MODES`, `mode_reported`); `FakeDenon` mode rules (D, E, F, G, per-input modes, per-mode CV and Room EQ, `remote_mode`); config (`[amp.surround]`, `mode_timeout_s`, `cv_collect_ms`, the new rules); `config/all_denon.toml`; delete `option2.toml` and move its tests; tools' `describe_*`. Tests for all of it.
+- [ ] Phase 2: **Behaviour.** `SerialAmp` mode step (read after input change, confirm on the new mode, park before off), `_set` generalized, Fix amp settings; Controller Kitchen mechanism by config (surround vs Zone 2) and the main `surround` desire; HA "Main surround mode" sensor and goldens; INFO log lines; end-to-end tests (`test_controller_serial.py`, `test_app.py`) on `all_denon.toml`; docs (`README.md`, `../README.md`, `BACKLOG.md`); check [`live_runbook.md`](live_runbook.md) against the built code and fix it.
+
+## Live phase (with the user; not run by `/spec implement all`)
+
+Commands and checklists: [`live_runbook.md`](live_runbook.md).
+
+- [ ] L1. Prep, Part A (rewire and amp menu, one basement trip), Part B (bench: mode-change gap, kitchen trim, per-mode / per-input checks; gate on the gap), Part C (the service end to end: Stereo, Kitchen switch, outdoor, record player, Fix, park, standby).
+- [ ] L2. **Tune:** final kitchen trim, Room EQ, Zone 2 cap, `mode_timeout_s` into `config/all_denon.toml`; results in `../../../TEST_RESULTS.md`; nightly checked the next day.
+
+## Deployment phase (after the live phase passes)
+
+- [ ] Phase 3: **Deploy and clean up.** Merge `all-speakers-denon` to `main`; the container on `main` with `STEREO_CONFIG=config/all_denon.toml` (ask before the restart); `../AGENTS.md` config row. Remove (D15): `outdoor.py`, `homebridge.py`, their app/CLI/doctor wiring (`HOMEBRIDGE_TOKEN`, the Homebridge REST check), `HomebridgeConfig` and `[homebridge]`, `kind = "outdoor"` and its target fields and shairport branch, their tests, `.env.example` / README token steps. Remove the rollback (D16): `option1.toml`, `live.toml` and the Zone 2 Kitchen mechanism (the tests on `option1.toml` move to `all_denon.toml`). `[amp.surround]` stays optional, because the IR rollback (`amp.driver = "ir"`) can't have it: without it the Kitchen switch has no effect (log it once at startup). Backlog item closed. The user's HomeKit / Homebridge tasks (runbook, last section).
