@@ -196,7 +196,7 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 | X-Fi `DEV=0` (analog, `stream0`) | 48 or 96 kHz, 16 or 24 bit; no 44.1 kHz (shairport's `output_rate = 48000` fits) |
 | X-Fi `DEV=1` (optical, `stream1`) | 44.1, 48 or 96 kHz, 16 or 24 bit formats offered (bit depth on the wire not measured) |
 | X-Fi `DEV=2` (`stream2`) | same USB interface and endpoint as `DEV=1` (altsets 7–8, 44.1 / 48 kHz, "Bits: 0"): the S/PDIF non-PCM (encoded) mode. Not usable at the same time as `DEV=1`; not used |
-| `aplay -l` | lists the cards as the `stereo` user; as root "no soundcards found" (cause not checked; the service runs as `stereo`, so no effect) |
+| `aplay -l` | lists the cards as the `stereo` user; as root "no soundcards found": container root can't open `/dev/snd` (known since L1, see Setup); no effect on the service |
 
 ### Part A: at the amp (2026-12-07)
 
