@@ -15,8 +15,8 @@ Specs: [`functional_spec.md`](functional_spec.md) (decisions D1–D18), [`archit
 
 Commands and checklists: [`live_runbook.md`](live_runbook.md).
 
-- [ ] L1. Prep, Part A (rewire and amp menu, one basement trip), Part B (bench: mode-change gap, kitchen trim, per-mode / per-input checks; gate on the gap), Part C (the service end to end: Stereo, Kitchen switch, outdoor, record player, Fix, park, standby).
-- [ ] L2. **Tune:** final kitchen trim, Room EQ, Zone 2 cap, `mode_timeout_s` into `config/all_denon.toml`; results in `../../../TEST_RESULTS.md`; nightly checked the next day.
+- [x] L1. Prep, Part A (rewire and amp menu, one basement trip), Part B (bench: mode-change gap, kitchen trim, per-mode / per-input checks; gate on the gap), Part C (the service end to end: Stereo, Kitchen switch, outdoor, record player, Fix, park, standby).
+- [ ] L2. **Tune:** final kitchen trim, Room EQ, Zone 2 cap, `mode_timeout_s` into `config/all_denon.toml`; results in `../../../TEST_RESULTS.md`; nightly checked the next day. **2026-12-07:** L1 done (`../../../TEST_RESULTS.md`); the step 10 defect fixed in `60bf245`; tuned: kitchen trim -6 dB, Room EQ OFF, Zone 2 -47 to -9 dB, `standby_delay_s` 60, timeouts. Left: the nightly (2026-12-08).
 
 ## Deployment phase (after the live phase passes)
 

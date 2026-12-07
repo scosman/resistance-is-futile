@@ -220,3 +220,21 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 | Per input | DVD (in STEREO) → `MS7CH STEREO` → SL/SR -6 dB: levels are per mode, not per input. Phono kept 5CH STEREO. Both DVD and Phono left in 5CH STEREO |
 | Timeouts | `config/all_denon.toml`: `reply_timeout_s = 1.5` (the `SI` echo is ~1.06 s, over the 1.0 s default), `mode_timeout_s = 2.5` |
 | Other lines | `PSFRONT B` (Speaker B) before many replies; `MVMAX 98` after `MV` and `CV?` replies: not parsed, harmless |
+
+### Part C: the service (`config/all_denon.toml`, 2026-12-07)
+
+| Step | Result |
+| --- | --- |
+| 1. Stereo | main on DVD (optical) in 5CH STEREO, JBLs + kitchen; **no mode send at start**; phone and HA Volume move main. One-off: the first start jumped from the bench level (-20 dB) to the curve level ~1 s after `SIDVD` (input before level when main is already on); not a normal case, no fix wanted (user) |
+| 2. Kitchen switch | off → `surround mode … STEREO reason=switch`, on → `7CH STEREO`; ~0.4 s gap each way (Part B); pause/resume keeps the state (2b) |
+| 3. Outdoor with Stereo | Zone 2 on CD, follows the outdoor slider, main untouched. **Curve tuned live:** cap -12 too quiet, -2 too loud → **`cap_db = -9`**; `min_db` -70 → **-47** (the old 50% ≈ the new 20%) |
+| 5. Record player | Phono in 5CH STEREO (no send: Phono was already 5CH); Kitchen off/on works; off → back to Stereo, `7CH STEREO reason=input` (DVD had STEREO from the earlier kitchen-off: the known rare case) |
+| 6. Fix | `STEREO` then `7CH STEREO` (reason=fix), `amp settings … sent=[]` both modes (already right after Part B), ended in the desired mode, done in 4 s |
+| 7. Outdoor standby | Zone 2 off 5 min after the outdoor stop (then the old 300 s) |
+| 8. Park | Kitchen off, pause; at the standby `7CH STEREO reason=park` before main off; the Kitchen switch back on. No `sending PWSTANDBY`: the amp goes to standby by itself when the last zone goes off |
+| 9. Clean start | Stereo from standby: `PWON`, DVD already 5CH, no mode send, no gap |
+| 10. Outdoor alone from standby | **Defect found and fixed:** `PWON` loop every ~7 s (the wake brought main back; main's `ZMOFF` came before `Z2ON`, the amp auto-standbys at the last zone off). Fix `60bf245` (zones wanted on are stepped first; the fake models the auto-standby). Retest: one `PWON`, outdoor plays |
+| 11. Home app | "Outdoor Speakers" shows as an AirPlay speaker |
+| Timers (user) | `standby_delay_s` 300 → **60** in `all_denon.toml` (standby, Kitchen session end, outdoor standby); record player off detection 30 s → **5 s** (`../ha/record_player_plug.yaml`, the user pastes it into HA) |
+| Log noise | the user's own outdoor volume changes show as `changed at the amp zone=zone2` (e.g. `Z238`, `Z256`, `Z253`); levels right. Backlog |
+| Nightly | check the log on 2026-12-08 |
