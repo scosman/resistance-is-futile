@@ -238,10 +238,10 @@ async def test_option1_zone2_follows_main_at_the_offset(make_crig: MakeRig) -> N
 async def test_per_zone_targets_are_independent(
     make_crig: MakeRig, per_zone_data: dict[str, Any]
 ) -> None:
-    zones = {MAIN: off(-80, input="dvd"), ZONE2: off(-100)}
-    rig = await started(
-        make_crig, cfg=per_zone(per_zone_data), zones=zones, airplay_db={"stereo": -20.0}
-    )
+    cfg = per_zone(per_zone_data)
+    zone2_min = cfg.amp.zones[ZONE2].min_level  # the outdoor curve's bottom
+    zones = {MAIN: off(-80, input="dvd"), ZONE2: off(zone2_min)}
+    rig = await started(make_crig, cfg=cfg, zones=zones, airplay_db={"stereo": -20.0})
     await play(rig, "outdoor")
     assert rig.sent() == [("ZONE2_ON", 1)]
     await rig.receiver("outdoor", "volume", -30.0)
@@ -250,7 +250,7 @@ async def test_per_zone_targets_are_independent(
     await rig.advance(STANDBY_S)
     await rig.settle()
     assert not rig.truth(ZONE2).on
-    assert rig.truth(ZONE2).level == -140
+    assert rig.truth(ZONE2).level == zone2_min
     assert rig.truth(MAIN) == on(-95, input="dvd")  # AirPlay -20 on main's curve
 
 

@@ -10,6 +10,7 @@ mode_timeout_s = 2.5           # live 2026-12-07: the new MS line after 1.05–1
 
 [amp.zones.zone2]
 cap_db = -9.0                  # outdoor speakers; live 2026-12-07: -12 too quiet, -2 too loud (was -19 for the kitchen)
+min_db = -47.0                 # live 2026-12-07: -70 made 50% too quiet outside; the old 50% (~-40 dB) is now ~20%
 
 [amp.surround]
 kitchen_on = "7CH STEREO"      # reported as "5CH STEREO" (SB amps on Zone 2)
