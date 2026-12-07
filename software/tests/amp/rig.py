@@ -43,6 +43,16 @@ def shipped_config_data(name: str) -> dict[str, Any]:
     return data
 
 
+def per_zone_config_data() -> dict[str, Any]:
+    """The per-zone target layout ("Stereo" -> main, "Outdoor Speakers" -> Zone 2) of the
+    shipped all_denon config, on the IR driver for the IR-based rigs, so without
+    `[amp.surround]` (the Kitchen switch gates Zone 2). Safe to mutate."""
+    data = shipped_config_data("all_denon.toml")
+    del data["amp"]["surround"]
+    data["amp"]["driver"] = "ir"
+    return data
+
+
 def make_config(base: dict[str, Any], **zones: dict[str, Any]) -> Config:
     """The given raw config with per-zone overrides, e.g. `main={"anchor": "floor"}`."""
     base = copy.deepcopy(base)

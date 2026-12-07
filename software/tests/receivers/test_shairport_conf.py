@@ -19,13 +19,13 @@ def check_golden(name: str, text: str) -> None:
     assert text == path.read_text(), f"{name} differs (UPDATE_GOLDEN=1 rewrites it)"
 
 
-def option2_nics(data: dict[str, Any]) -> Config:
+def per_zone_nics(data: dict[str, Any]) -> Config:
     data["network"] = {"layout": "nics"}
     for i, target in enumerate(data["targets"]):
         target["address"] = f"192.168.1.{51 + i}"
         target["interface"] = f"eth{1 + i}"
         target["port"] = 7000
-    return validate_config(data, "option2 nics")
+    return validate_config(data, "per zone nics")
 
 
 def test_option1_stereo_layout_a(option1_data: dict[str, Any]) -> None:
@@ -40,10 +40,17 @@ def test_option1_outdoor_software_volume(option1_data: dict[str, Any]) -> None:
     check_golden("option1_outdoor_ports.conf", text)
 
 
-def test_option2_front_room_layout_b(option2_data: dict[str, Any]) -> None:
-    cfg = option2_nics(option2_data)
-    text = render(cfg.target("front_room"), cfg.network, RUN_DIR, None)
-    check_golden("option2_front_room_nics.conf", text)
+def test_all_denon_stereo_layout_b(all_denon_data: dict[str, Any]) -> None:
+    cfg = per_zone_nics(all_denon_data)
+    text = render(cfg.target("stereo"), cfg.network, RUN_DIR, None)
+    check_golden("all_denon_stereo_nics.conf", text)
+
+
+def test_all_denon_outdoor_on_zone2(all_denon_data: dict[str, Any]) -> None:
+    """The outdoor receiver is a Denon target now: hardware volume, the X-Fi analog out."""
+    cfg = validate_config(all_denon_data, "all_denon")
+    text = render(cfg.target("outdoor"), cfg.network, RUN_DIR, -20.0)
+    check_golden("all_denon_outdoor_ports.conf", text)
 
 
 def test_audio_path_b(option1_data: dict[str, Any]) -> None:

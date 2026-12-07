@@ -353,7 +353,7 @@ class Controller:
     def _record_level(self, zone: ZoneId) -> Level:
         """The desired level for a record-player zone: main uses last_level directly;
         other zones follow main at their target's zone2_offset_db (Option 1 layout),
-        or fall back to their own last_level (Option 2 / no offset)."""
+        or fall back to their own last_level (one target per zone / no offset)."""
         if zone == ZoneId.MAIN:
             return self._last_level[zone]
         driver = self._cfg.zone_owner(zone)

@@ -29,7 +29,18 @@ from stereo.serial.link import (
     StateHandler,
     open_serialx,
 )
-from stereo.serial.protocol import Input, Message, Mute, Power, Unknown, Volume, ZonePower
+from stereo.serial.protocol import (
+    ChannelLevel,
+    Input,
+    Message,
+    Mute,
+    Power,
+    RoomEq,
+    SurroundMode,
+    Unknown,
+    Volume,
+    ZonePower,
+)
 
 type Out = Callable[[str], None]
 
@@ -243,6 +254,14 @@ def describe_message(msg: Message) -> str:
             return f"{zone} input {name or '(no config name)'}"
         case Mute(zone, on):
             return f"{zone} mute {'on' if on else 'off'}"
+        case SurroundMode(name):
+            return f"mode {name}"
+        case ChannelLevel(channel, None):
+            return f"channel {channel} off"
+        case ChannelLevel(channel, level):
+            return f"channel {channel} {level_to_db(level):.1f} dB"
+        case RoomEq(value):
+            return f"room eq {value}"
         case Unknown():
             return "(not parsed)"
 
@@ -250,14 +269,18 @@ def describe_message(msg: Message) -> str:
 def describe_zone(zone: ZoneId, z: ZoneState) -> str:
     power = {True: "on", False: "off", None: "unknown"}[z.on]
     level = f"{level_to_db(z.level.lo):.1f} dB" if z.level.exact else "level unknown"
-    return f"{zone}: {power}, input {z.input or 'unknown'}, {level}"
+    mode = f", mode {z.surround}" if z.surround is not None else ""
+    return f"{zone}: {power}, input {z.input or 'unknown'}, {level}{mode}"
 
 
 def describe_fake(model: FakeDenon) -> list[str]:
     lines = [f"fake amp: {'on' if model.power else 'standby'}"]
     for zone, z in model.zones.items():
         power = "on" if z.on else "off"
-        lines.append(f"fake amp {zone}: {power}, input {z.input}, {level_to_db(z.level):.1f} dB")
+        mode = f", mode {model.reported_mode}" if zone == MAIN else ""
+        lines.append(
+            f"fake amp {zone}: {power}, input {z.input}, {level_to_db(z.level):.1f} dB{mode}"
+        )
     return lines
 
 

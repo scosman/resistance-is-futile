@@ -8,7 +8,7 @@ Specs: [`functional_spec.md`](functional_spec.md) (decisions D1–D18), [`archit
 
 ## Phases
 
-- [ ] Phase 1: **Protocol, model, fake, config.** `ZoneState.surround` / `ZoneDesired.surround`; `serial/protocol.py` (MS, CV, PSROOM EQ parse/encode, `SETTABLE_MODES`, `mode_reported`); `FakeDenon` mode rules (D, E, F, G, per-input modes, per-mode CV and Room EQ, `remote_mode`); config (`[amp.surround]`, `mode_timeout_s`, `cv_collect_ms`, the new rules); `config/all_denon.toml`; delete `option2.toml` and move its tests; tools' `describe_*`. Tests for all of it.
+- [x] Phase 1: **Protocol, model, fake, config.** `ZoneState.surround` / `ZoneDesired.surround`; `serial/protocol.py` (MS, CV, PSROOM EQ parse/encode, `SETTABLE_MODES`, `mode_reported`); `FakeDenon` mode rules (D, E, F, G, per-input modes, per-mode CV and Room EQ, `remote_mode`); config (`[amp.surround]`, `mode_timeout_s`, `cv_collect_ms`, the new rules); `config/all_denon.toml`; delete `option2.toml` and move its tests; tools' `describe_*`. Tests for all of it.
 - [ ] Phase 2: **Behaviour.** `SerialAmp` mode step (read after input change, confirm on the new mode, park before off), `_set` generalized, Fix amp settings; Controller Kitchen mechanism by config (surround vs Zone 2) and the main `surround` desire; HA "Main surround mode" sensor and goldens; INFO log lines; end-to-end tests (`test_controller_serial.py`, `test_app.py`) on `all_denon.toml`; docs (`README.md`, `../README.md`, `BACKLOG.md`); check [`live_runbook.md`](live_runbook.md) against the built code and fix it.
 
 ## Live phase (with the user; not run by `/spec implement all`)

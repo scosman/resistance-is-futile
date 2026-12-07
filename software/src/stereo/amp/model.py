@@ -88,6 +88,9 @@ class ZoneState:
     input: str | None
     """None = unknown."""
     level: LevelRange
+    surround: str | None = None
+    """The amp's reported surround mode, main only (e.g. "5CH STEREO"); None = unknown / not
+    read."""
 
 
 @dataclass(frozen=True)
@@ -115,3 +118,5 @@ class ZoneDesired:
     on: bool
     input: str
     level: Level
+    surround: str | None = None
+    """The mode to send (a protocol MS name, e.g. "7CH STEREO"); None = no mode control."""

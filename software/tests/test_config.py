@@ -1,3 +1,4 @@
+import typing
 from collections.abc import Callable
 from datetime import time
 from ipaddress import IPv4Address
@@ -13,6 +14,7 @@ from stereo.config import (
     SOFTWARE_ROOT,
     ConfigError,
     Secrets,
+    SurroundModeConfig,
     driver_inputs,
     load_config,
     load_environment,
@@ -21,6 +23,7 @@ from stereo.config import (
     resolve_config_path,
     validate_config,
 )
+from stereo.serial.protocol import ROOM_EQ
 
 CONFIG_DIR = SOFTWARE_ROOT / "config"
 
@@ -69,13 +72,36 @@ def test_option1_loads() -> None:
     assert config.receivers.binary == "/usr/local/bin/shairport-sync"
 
 
-def test_option2_loads() -> None:
-    config = load_config(CONFIG_DIR / "option2.toml")
-    assert [t.key for t in config.targets] == ["front_room", "kitchen", "outdoor"]
-    assert config.amp.zones[ZoneId.MAIN].airplay_input == "dvd"
-    assert config.zone_owner(ZoneId.MAIN) == config.target("front_room")
-    assert config.zone_owner(ZoneId.ZONE2) == config.target("kitchen")
-    assert config.target("front_room").output == "hw:CARD=HD,DEV=1"
+def test_all_denon_loads() -> None:
+    config = load_config(CONFIG_DIR / "all_denon.toml")
+    assert config.amp.driver == "serial"
+    assert [t.key for t in config.targets] == ["stereo", "outdoor"]
+    main, zone2 = config.amp.zones[ZoneId.MAIN], config.amp.zones[ZoneId.ZONE2]
+    assert (main.airplay_input, main.cap_db) == ("dvd", -7.5)  # from common.toml
+    assert (zone2.airplay_input, zone2.cap_db, zone2.min_db) == ("cd", -12.0, -70.0)
+    stereo, outdoor = config.target("stereo"), config.target("outdoor")
+    assert config.zone_owner(ZoneId.MAIN) == stereo and config.zone_owner(ZoneId.ZONE2) == outdoor
+    assert (stereo.kind, stereo.output, stereo.port) == ("denon", "hw:CARD=HD,DEV=1", 7000)
+    assert (outdoor.kind, outdoor.output, outdoor.port) == ("denon", "hw:CARD=HD,DEV=0", 7002)
+    assert outdoor.device_id == "0x02A1B2C3D4E2"
+    assert config.record_player.zones == (ZoneId.MAIN,)
+    surround = config.amp.surround
+    assert surround is not None
+    assert (surround.kitchen_on, surround.kitchen_off) == ("7CH STEREO", "STEREO")
+    kitchen_on, kitchen_off = surround.modes["7CH STEREO"], surround.modes["STEREO"]
+    assert kitchen_on.levels == {"FL": 0, "FR": 0, "SL": -12, "SR": -12}
+    assert kitchen_on.room_eq == "OFF"
+    assert (kitchen_off.levels, kitchen_off.room_eq) == ({"FL": 0, "FR": 0}, None)
+
+
+def test_surround_is_optional() -> None:
+    assert load_config(CONFIG_DIR / "option1.toml").amp.surround is None
+
+
+def test_surround_mode_settings_are_optional(all_denon_data: Data) -> None:
+    all_denon_data["amp"]["surround"] = {"kitchen_on": "7CH STEREO", "kitchen_off": "DIRECT"}
+    surround = validate_config(all_denon_data, "t").amp.surround
+    assert surround is not None and surround.modes == {}
 
 
 def test_zone_levels_in_half_db() -> None:
@@ -86,12 +112,12 @@ def test_zone_levels_in_half_db() -> None:
     assert zones[ZoneId.ZONE2].cap_level == -38
 
 
-def test_lookups(option2_data: Data) -> None:
-    option2_data["targets"] = option2_data["targets"][2:]
-    config = validate_config(option2_data, "test.toml")
+def test_lookups(per_zone_data: Data) -> None:
+    per_zone_data["targets"] = per_zone_data["targets"][1:]
+    config = validate_config(per_zone_data, "test.toml")
     assert config.zone_owner(ZoneId.MAIN) is None
     with pytest.raises(KeyError):
-        config.target("front_room")
+        config.target("stereo")
 
 
 def test_nightly_reset_empty_disables(option1_data: Data) -> None:
@@ -107,10 +133,10 @@ def test_nightly_reset_accepts_toml_local_time(tmp_path: Path) -> None:
     assert load_config(path).schedule.nightly_reset == time(3, 30)
 
 
-def test_layout_nics_allows_shared_ports(option2_data: Data) -> None:
-    config = validate_config(_nics(option2_data), "t")
+def test_layout_nics_allows_shared_ports(option1_data: Data) -> None:
+    config = validate_config(_nics(option1_data), "t")
     assert {t.port for t in config.targets} == {7000}
-    assert [t.interface for t in config.targets] == ["eth0", "eth1", "eth2"]
+    assert [t.interface for t in config.targets] == ["eth0", "eth1"]
 
 
 def test_audio_path_b_output_allowed_on_denon(option1_data: Data) -> None:
@@ -164,6 +190,8 @@ def test_serial_section_defaults(option1_data: Data) -> None:
         "keepalive_s": 30.0,
         "reopen_s": 2.0,
         "z2_collect_ms": 300,
+        "mode_timeout_s": 3.0,
+        "cv_collect_ms": 300,
     }
 
 
@@ -184,14 +212,14 @@ def test_driver_inputs(option1_data: Data) -> None:
     assert {"cd", "dvd", "phono"} <= driver_inputs(serial, ZoneId.ZONE2)
 
 
-@pytest.mark.parametrize("name", ["option1.toml", "option2.toml", "live.toml"])
+@pytest.mark.parametrize("name", ["option1.toml", "all_denon.toml", "live.toml"])
 def test_shipped_configs_validate_under_serial(name: str) -> None:
     data = _serial(read_config_data(CONFIG_DIR / name))
     assert validate_config(data, name).amp.driver == "serial"
 
 
 def test_shipped_default_driver_is_serial() -> None:
-    for name in ("option1.toml", "option2.toml", "live.toml"):
+    for name in ("option1.toml", "all_denon.toml", "live.toml"):
         assert load_config(CONFIG_DIR / name).amp.driver == "serial"
 
 
@@ -483,10 +511,96 @@ def test_rule_rejects(option1_data: Data, rule: str) -> None:
     _rejects(option1_data, "test.toml: ", fragment)
 
 
-def test_option2_kitchen_cannot_also_drive_main(option2_data: Data) -> None:
-    option2_data["targets"][1]["zones"] = ["main", "zone2"]
-    option2_data["targets"][1]["zone2_offset_db"] = -3.0
-    _rejects(option2_data, "targets[1].zones: main is already driven by front_room")
+def test_per_zone_outdoor_cannot_also_drive_main(per_zone_data: Data) -> None:
+    per_zone_data["targets"][1]["zones"] = ["main", "zone2"]
+    per_zone_data["targets"][1]["zone2_offset_db"] = -3.0
+    _rejects(per_zone_data, "targets[1].zones: main is already driven by stereo")
+
+
+def _surround(**fields: Any) -> Callable[[Data], Any]:
+    return lambda d: d["amp"]["surround"].update(fields)
+
+
+def _mode(name: str, **fields: Any) -> Callable[[Data], Any]:
+    return lambda d: d["amp"]["surround"]["modes"][name].update(fields)
+
+
+SURROUND_RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
+    "surround with ir": (
+        lambda d: d["amp"].update(driver="ir"),
+        'amp.surround: requires driver = "serial"',
+    ),
+    "unknown mode": (
+        _surround(kitchen_on="5CH STEREO"),
+        "amp.surround.kitchen_on: not a mode the amp sets",
+    ),
+    "same on and off": (
+        _surround(kitchen_off="7CH STEREO"),
+        "amp.surround.kitchen_off: must differ from kitchen_on",
+    ),
+    "bad mode key": (
+        lambda d: d["amp"]["surround"]["modes"].update({"DIRECT": {}}),
+        "amp.surround.modes.DIRECT: must be the kitchen_on or kitchen_off mode",
+    ),
+    "bad channel": (
+        _mode("7CH STEREO", levels_db={"SB": -6.0}),
+        "amp.surround.modes.7CH STEREO.levels_db.SB: unknown channel",
+    ),
+    "channel off step": (
+        _mode("STEREO", levels_db={"FL": -6.25}),
+        "amp.surround.modes.STEREO.levels_db.FL: -6.25 dB is not a multiple of 0.5 dB",
+    ),
+    "channel too low": (
+        _mode("7CH STEREO", levels_db={"SL": -12.5}),
+        "levels_db.SL: -12.5 dB is outside -12.0..12.0 dB",
+    ),
+    "channel too high": (
+        _mode("7CH STEREO", levels_db={"SR": 12.5}),
+        "levels_db.SR: 12.5 dB is outside -12.0..12.0 dB",
+    ),
+    "channel not finite": (
+        _mode("7CH STEREO", levels_db={"SR": float("nan")}),
+        "levels_db.SR: Input should be a finite",
+    ),
+    "bad room eq": (
+        _mode("7CH STEREO", room_eq="ON"),
+        "amp.surround.modes.7CH STEREO.room_eq",
+    ),
+    "surround unknown key": (
+        _surround(mode="STEREO"),
+        "amp.surround.mode: Extra inputs are not permitted",
+    ),
+    "a target drives both zones": (
+        lambda d: (
+            _stereo(d).update(zones=["main", "zone2"], zone2_offset_db=-11.5) or d["targets"].pop(1)
+        ),
+        "targets[0].zones: must not drive both zones with [amp.surround]",
+    ),
+    "record player on zone2": (
+        lambda d: d["record_player"].update(zones=["main", "zone2"]),
+        "record_player.zones: must not include zone2 with [amp.surround]",
+    ),
+    "serial zero mode timeout": (
+        lambda d: d["amp"].update(serial={"mode_timeout_s": 0}),
+        "amp.serial.mode_timeout_s",
+    ),
+    "serial zero cv collect": (
+        lambda d: d["amp"].update(serial={"cv_collect_ms": 0}),
+        "amp.serial.cv_collect_ms",
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", SURROUND_RULES)
+def test_surround_rule_rejects(all_denon_data: Data, rule: str) -> None:
+    mutate, fragment = SURROUND_RULES[rule]
+    mutate(all_denon_data)
+    _rejects(all_denon_data, "test.toml: ", fragment)
+
+
+def test_room_eq_values_match_protocol() -> None:
+    literal, _none = typing.get_args(SurroundModeConfig.model_fields["room_eq"].annotation)
+    assert typing.get_args(literal) == ROOM_EQ
 
 
 # --- environment and secrets -----------------------------------------------------------------
@@ -544,11 +658,11 @@ def test_env_example_lists_every_key(software_root: Path) -> None:
 
 def test_resolve_config_path_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = Path("/srv/software")
-    env = {"STEREO_CONFIG": "config/option2.toml"}
+    env = {"STEREO_CONFIG": "config/all_denon.toml"}
     monkeypatch.chdir(tmp_path)
     assert resolve_config_path(Path("mine.toml"), env, root) == tmp_path / "mine.toml"
     assert resolve_config_path(Path("/abs/x.toml"), env, root) == Path("/abs/x.toml")
-    assert resolve_config_path(None, env, root) == root / "config/option2.toml"
+    assert resolve_config_path(None, env, root) == root / "config/all_denon.toml"
     assert resolve_config_path(None, {"STEREO_CONFIG": "/etc/s.toml"}, root) == Path("/etc/s.toml")
     assert resolve_config_path(None, {"STEREO_CONFIG": ""}, root) == root / "config/option1.toml"
     assert resolve_config_path(None, {}, root) == root / "config/option1.toml"

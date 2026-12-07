@@ -1,4 +1,4 @@
-# Shared by option1.toml and option2.toml (each has `include = "common.toml"`).
+# Shared by option1.toml and all_denon.toml (each has `include = "common.toml"`).
 # Values from the bench test (stereo_v2/docs/bench_ir_presets.md); IR gap and settle are
 # refined by `stereo ir test-volume` / `stereo ir test-settle` in the live stage.
 
@@ -15,7 +15,7 @@ anchor = "preset"              # "preset" | "floor"; bench: presets work
 presets_db = [-20.0, -40.0]    # usable anchors; 0 dB deliberately excluded
 floor_db = -80.5               # level after stepping down past the bottom ("---"), bench test
 range_presses = 200            # presses guaranteed to reach the floor from the top
-airplay_input = "dvd"          # input the main zone uses for AirPlay (Option 2: optical)
+airplay_input = "dvd"          # input the main zone uses for AirPlay (all_denon.toml: optical)
 
 [amp.zones.zone2]
 step = 2                       # half-dB per press (1 dB)

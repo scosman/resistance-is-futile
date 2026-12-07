@@ -140,3 +140,122 @@ async def test_fake_link_delivers_in_order_after_the_latency() -> None:
     await link.stop()
     assert states == [True, False, True, False]
     assert [cmd for _, cmd in link.sent] == ["Z2?", "PW?"]
+
+
+# --- surround mode (protocol rules B-G, v5.4.0 p.4) ------------------------------------------
+
+STEREO_BURST = ["CVFL 50", "CVFR 50", "CVC 50", "CVSW 50", "CVSL 50", "CVSR 50"]
+"""All channels at 0 dB: STEREO doesn't use C, SL, SR (rule C) and nothing is trimmed yet."""
+
+
+def in_7ch(**kwargs: object) -> FakeDenon:
+    """On, main on DVD in 7CH STEREO, Phono in STEREO (the default)."""
+    amp, _ = model(power=True, **kwargs)
+    amp.zones[MAIN].modes["DVD"] = "7CH STEREO"
+    return amp
+
+
+def test_mode_query_reports_5ch_with_the_sb_amps_on_zone2() -> None:
+    amp = in_7ch()
+    assert amp.feed("MS?") == ["MS5CH STEREO"]
+    amp.zones[MAIN].sb_zone2 = False
+    assert amp.feed("MS?") == ["MS7CH STEREO"]
+    assert amp.feed("CV?")[-2:] == ["CVSBL 50", "CVSBR 50"]  # SB channels when not on Zone 2
+    plain, _ = model(power=True)
+    assert plain.feed("MS?") == ["MSSTEREO"]  # the default mode
+
+
+def test_mode_change_sends_old_new_then_every_channel() -> None:
+    amp = in_7ch()
+    amp.feed("CVSL 44")
+    assert amp.feed("MSSTEREO") == ["MS5CH STEREO", "MSSTEREO", *STEREO_BURST]  # rules G, B, C
+    assert amp.mode == "STEREO" and amp.zones[MAIN].modes["DVD"] == "STEREO"
+    burst = amp.feed("MS7CH STEREO")
+    assert burst[:2] == ["MSSTEREO", "MS5CH STEREO"]
+    assert burst[2:] == ["CVFL 50", "CVFR 50", "CVC 50", "CVSW 50", "CVSL 44", "CVSR 50"]
+
+
+def test_same_mode_again_sends_only_the_mode() -> None:
+    amp = in_7ch()
+    assert amp.feed("MS7CH STEREO") == ["MS5CH STEREO"]  # rule F
+
+
+def test_mode_sets_ignored_unless_settable_main_on_and_settled() -> None:
+    amp = in_7ch()
+    for cmd in ("MS5CH STEREO", "MSQUICK1", "MSstereo"):
+        assert amp.feed(cmd) == []
+    amp.feed("ZMOFF")
+    assert amp.feed("MSSTEREO") == []
+    assert amp.feed("CVSL 44") == []
+    assert amp.feed("PSROOM EQ:OFF") == []
+    assert amp.feed("MS?") == ["MS5CH STEREO"]  # queries are still answered
+    assert amp.mode == "7CH STEREO" and amp.current_room_eq == "AUDYSSEY"
+
+
+async def test_mode_set_ignored_during_the_settle() -> None:
+    amp, clock = model(settle_s=4.0, zones=zones((True, "DVD", -50.0)))
+    amp.feed("PWON")
+    assert amp.feed("MS7CH STEREO") == []
+    assert amp.feed("MS?") == ["MSSTEREO"]
+    await clock.advance(4.0)
+    assert amp.feed("MS7CH STEREO")[:2] == ["MSSTEREO", "MS5CH STEREO"]
+
+
+def test_input_change_recalls_the_inputs_mode() -> None:
+    amp = in_7ch()
+    assert amp.feed("SIPHONO") == ["SIPHONO", "MSSTEREO", *STEREO_BURST]  # rule D
+    assert amp.feed("SICD") == ["SICD"]  # both STEREO: no mode event (rule E)
+    assert amp.feed("SIDVD")[:2] == ["SIDVD", "MS5CH STEREO"]
+    quiet = in_7ch(echo_sets=False)
+    assert quiet.feed("SIPHONO")[:1] == ["MSSTEREO"]  # an event, not an echo
+    assert amp.feed("Z2PHONO") == ["Z2PHONO"]  # Zone 2 has no surround mode
+
+
+def test_channel_levels_are_kept_per_mode() -> None:
+    amp = in_7ch()
+    assert amp.feed("CVSL 44") == ["CVSL 44"]
+    assert amp.feed("CVSL 44") == []  # the current value: no echo (as MV)
+    assert amp.feed("CVSW 00") == ["CVSW 00"]
+    assert amp.channel_level("SL") == dbl(-6.0) and amp.channel_level("SW") is None
+    assert amp.feed("CV?") == ["CVFL 50", "CVFR 50", "CVC 50", "CVSW 00", "CVSL 44", "CVSR 50"]
+    amp.feed("MSSTEREO")
+    assert amp.feed("CVSL 40") == []  # STEREO doesn't use the surround channels
+    assert amp.feed("CVFL 485") == ["CVFL 485"]
+    assert amp.feed("CVFL UP") == []
+    assert amp.channel_level("SL") == 0
+    amp.feed("MS7CH STEREO")
+    assert amp.channel_level("SL") == dbl(-6.0) and amp.channel_level("FL") == 0
+    assert amp.zones[MAIN].levels == {
+        "5CH STEREO": {"SL": dbl(-6.0), "SW": None},
+        "STEREO": {"FL": dbl(-1.5)},
+    }
+    quiet = in_7ch(echo_sets=False)
+    assert quiet.feed("CVSL 44") == [] and quiet.channel_level("SL") == dbl(-6.0)
+
+
+def test_room_eq_is_kept_per_mode() -> None:
+    amp = in_7ch()
+    assert amp.feed("PSROOM EQ: ?") == ["PSROOM EQ:AUDYSSEY"]
+    assert amp.feed("PSROOM EQ:OFF") == ["PSROOM EQ:OFF"]
+    assert amp.feed("PSROOM EQ: ?") == ["PSROOM EQ:OFF"]
+    assert amp.feed("PSROOM EQ:LOUD") == []
+    amp.feed("MSSTEREO")
+    assert amp.feed("PSROOM EQ: ?") == ["PSROOM EQ:AUDYSSEY"]
+    assert amp.zones[MAIN].room_eq == {"5CH STEREO": "OFF"}
+
+
+def test_mode_changes_at_the_amp_are_emitted() -> None:
+    amp = in_7ch()
+    lines: list[str] = []
+    amp.listen(lines.append)
+    amp.remote_mode("STEREO")
+    assert lines == ["MS5CH STEREO", "MSSTEREO", *STEREO_BURST]
+    lines.clear()
+    amp.remote_input(MAIN, "dvd")  # the same input: same mode, no event (rule E)
+    amp.zones[MAIN].modes["PHONO"] = "7CH STEREO"
+    amp.remote_input(MAIN, "phono")
+    assert lines[:2] == ["SIDVD", "SIPHONO"] and lines[2] == "MS5CH STEREO"
+    lines.clear()
+    amp.feed("ZMOFF")
+    amp.remote_mode("STEREO")
+    assert lines == [] and amp.mode == "7CH STEREO"  # main off: nothing happens

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from serial_rig import MAIN, ZONE2, dbl, serial_config, zones
 
+from stereo.amp.model import LevelRange, ZoneState
 from stereo.clock import FakeClock, RealClock
 from stereo.config import Config, SerialConfig
 from stereo.serial import tools
@@ -104,6 +105,26 @@ async def test_send_unparsed_lines_and_silence() -> None:
     assert "rx  PSFRONT A  (not parsed)" in rig.lines()
 
 
+async def test_send_describes_mode_channel_and_room_eq_lines() -> None:
+    """The live kitchen trim (D6) runs on `stereo serial send`."""
+    rig = ToolRig()
+    await rig.run(tools.send(rig.bench, rig.cfg, "MS7CH STEREO", 500))
+    await rig.run(tools.send(rig.bench, rig.cfg, "CVSL 445", 500))
+    await rig.run(tools.send(rig.bench, rig.cfg, "CVSW 00", 500))
+    await rig.run(tools.send(rig.bench, rig.cfg, "PSROOM EQ:OFF", 500))
+    rx = [line for line in rig.lines() if line.startswith("rx")]
+    assert rx[:3] == [
+        "rx  MSSTEREO  mode STEREO",
+        "rx  MS5CH STEREO  mode 5CH STEREO",
+        "rx  CVFL 50  channel FL 0.0 dB",
+    ]
+    assert rx[-3:] == [
+        "rx  CVSL 445  channel SL -5.5 dB",
+        "rx  CVSW 00  channel SW off",
+        "rx  PSROOM EQ:OFF  room eq OFF",
+    ]
+
+
 @pytest.mark.parametrize(
     ("cmd", "error"),
     [
@@ -128,7 +149,10 @@ async def test_check_command_refusals(cmd: str, error: str) -> None:
     assert rig.sent() == [] and rig.out == []  # refused before the port opens
 
 
-@pytest.mark.parametrize("cmd", ["MV40", "MV725", "Z261", "MVUP", "PW?", "SICD", "Z2CD"])
+@pytest.mark.parametrize(
+    "cmd",
+    ["MV40", "MV725", "Z261", "MVUP", "PW?", "SICD", "Z2CD", "MS7CH STEREO", "CVSL 38", "MS?"],
+)
 def test_check_command_accepts(cmd: str) -> None:
     tools.check_command(cmd, serial_config().amp)
 
@@ -147,6 +171,18 @@ async def test_query_reads_the_state_and_sends_only_queries() -> None:
         "zone2: off, input dvd, -50.0 dB",
     ]
     assert "tx  PW?" in rig.lines() and "rx  Z2DVD  zone2 input dvd" in rig.lines()
+
+
+def test_describe_zone_and_fake_show_the_mode() -> None:
+    z = ZoneState(True, "dvd", LevelRange.at(dbl(-40.0)), surround="5CH STEREO")
+    assert tools.describe_zone(MAIN, z) == "main: on, input dvd, -40.0 dB, mode 5CH STEREO"
+    model = FakeDenon(FakeClock(), power=True, zones=zones())
+    model.zones[MAIN].modes["DVD"] = "7CH STEREO"
+    assert tools.describe_fake(model) == [
+        "fake amp: on",
+        "fake amp main: on, input DVD, -50.0 dB, mode 5CH STEREO",
+        "fake amp zone2: off, input CD, -50.0 dB",
+    ]
 
 
 async def test_query_in_standby() -> None:

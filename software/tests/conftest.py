@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from amp.rig import shipped_config_data
+from amp.rig import per_zone_config_data, shipped_config_data
 
 from stereo.config import SOFTWARE_ROOT
 
@@ -20,8 +20,14 @@ def option1_data() -> dict[str, Any]:
 
 
 @pytest.fixture
-def option2_data() -> dict[str, Any]:
-    return _on_ir(shipped_config_data("option2.toml"))
+def all_denon_data() -> dict[str, Any]:
+    """Raw merged data of the shipped all_denon config (serial, with `[amp.surround]`)."""
+    return shipped_config_data("all_denon.toml")
+
+
+@pytest.fixture
+def per_zone_data() -> dict[str, Any]:
+    return per_zone_config_data()
 
 
 def _on_ir(data: dict[str, Any]) -> dict[str, Any]:

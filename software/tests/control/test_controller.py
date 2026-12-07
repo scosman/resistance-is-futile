@@ -63,8 +63,8 @@ def presses(sent: list[tuple[str, int]]) -> list[str]:
     return [name for name, n in sent for _ in range(n)]
 
 
-def option2(data: dict[str, Any]) -> Any:
-    return validate_config(data, source="option2")
+def per_zone(data: dict[str, Any]) -> Any:
+    return validate_config(data, source="per zone")
 
 
 # --- start -------------------------------------------------------------------------------
@@ -235,18 +235,18 @@ async def test_option1_zone2_follows_main_at_the_offset(make_crig: MakeRig) -> N
     assert rig.truth(ZONE2).level <= rig.cfg.amp.zones[ZONE2].cap_level
 
 
-async def test_option2_targets_are_independent(
-    make_crig: MakeRig, option2_data: dict[str, Any]
+async def test_per_zone_targets_are_independent(
+    make_crig: MakeRig, per_zone_data: dict[str, Any]
 ) -> None:
     zones = {MAIN: off(-80, input="dvd"), ZONE2: off(-100)}
     rig = await started(
-        make_crig, cfg=option2(option2_data), zones=zones, airplay_db={"front_room": -20.0}
+        make_crig, cfg=per_zone(per_zone_data), zones=zones, airplay_db={"stereo": -20.0}
     )
-    await play(rig, "kitchen")
+    await play(rig, "outdoor")
     assert rig.sent() == [("ZONE2_ON", 1)]
-    await rig.receiver("kitchen", "volume", -30.0)
-    await play(rig, "front_room")
-    await rig.receiver("kitchen", "pause")
+    await rig.receiver("outdoor", "volume", -30.0)
+    await play(rig, "stereo")
+    await rig.receiver("outdoor", "pause")
     await rig.advance(STANDBY_S)
     await rig.settle()
     assert not rig.truth(ZONE2).on

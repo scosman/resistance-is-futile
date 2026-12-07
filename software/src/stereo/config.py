@@ -24,6 +24,7 @@ from pydantic_core import PydanticCustomError
 
 from stereo.amp.model import Level, ZoneId, db_to_level
 from stereo.ir.codes import INPUTS
+from stereo.serial.protocol import CHANNEL_RANGE, CHANNELS, SETTABLE_MODES
 from stereo.serial.protocol import INPUTS as SERIAL_INPUTS
 from stereo.serial.protocol import LEVEL_RANGE as SERIAL_LEVEL_RANGE
 
@@ -133,6 +134,65 @@ class SerialConfig(_Model):
     """Port reopen interval."""
     z2_collect_ms: Annotated[int, Field(gt=0)] = 300
     """Window for the multi-line Z2? reply."""
+    mode_timeout_s: Annotated[float, Field(gt=0)] = 3.0
+    """Wait for the new mode's MS line after an MS set (the DSP reconfigures; tuned live)."""
+    cv_collect_ms: Annotated[int, Field(gt=0)] = 300
+    """Window for the multi-line CV? reply."""
+
+
+class SurroundModeConfig(_Model):
+    """`[amp.surround.modes."<MODE>"]`: amp settings the amp keeps per surround mode, sent by
+    Fix only."""
+
+    levels_db: dict[str, float] = {}
+    """Channel (`FL`, `SL`, ...) -> level in dB, -12..+12 in 0.5 dB steps."""
+    room_eq: Literal["AUDYSSEY", "BYP.LR", "FLAT", "MANUAL", "OFF"] | None = None
+
+    @model_validator(mode="after")
+    def _check_levels(self) -> Self:
+        problems: list[tuple[str, str]] = []
+        lo, hi = (level / 2 for level in CHANNEL_RANGE)
+        for channel, db in self.levels_db.items():
+            key = f"levels_db.{channel}"
+            if channel not in CHANNELS:
+                problems.append((key, f"unknown channel (one of: {', '.join(CHANNELS)})"))
+            if not _is_multiple(db, 0.5):
+                problems.append((key, f"{db} dB is not a multiple of 0.5 dB"))
+            elif not lo <= db <= hi:
+                problems.append((key, f"{db} dB is outside {lo}..{hi} dB"))
+        _rule_errors(problems)
+        return self
+
+    @property
+    def levels(self) -> dict[str, Level]:
+        return {channel: db_to_level(db) for channel, db in self.levels_db.items()}
+
+
+class SurroundConfig(_Model):
+    """`[amp.surround]`: the Kitchen Speakers switch selects main's surround mode (the kitchen
+    on the surround channels). Serial driver only."""
+
+    kitchen_on: str
+    """The mode with the kitchen playing, e.g. "7CH STEREO"."""
+    kitchen_off: str
+    """The mode without it, e.g. "STEREO"."""
+    modes: dict[str, SurroundModeConfig] = {}
+    """Mode name (`kitchen_on` or `kitchen_off`) -> its amp settings."""
+
+    @model_validator(mode="after")
+    def _check_modes(self) -> Self:
+        problems: list[tuple[str, str]] = []
+        names = ", ".join(sorted(SETTABLE_MODES))
+        for key in ("kitchen_on", "kitchen_off"):
+            if getattr(self, key) not in SETTABLE_MODES:
+                problems.append((key, f"not a mode the amp sets (one of: {names})"))
+        if self.kitchen_on == self.kitchen_off:
+            problems.append(("kitchen_off", "must differ from kitchen_on"))
+        for mode in self.modes:
+            if mode not in (self.kitchen_on, self.kitchen_off):
+                problems.append((f"modes.{mode}", "must be the kitchen_on or kitchen_off mode"))
+        _rule_errors(problems)
+        return self
 
 
 SERIAL_STEPS = {ZoneId.MAIN: 1, ZoneId.ZONE2: 2}
@@ -146,6 +206,8 @@ class AmpConfig(_Model):
     power_on_level: Literal["last"] = "last"
     zones: dict[ZoneId, ZoneConfig]
     serial: SerialConfig = SerialConfig()
+    surround: SurroundConfig | None = None
+    """None: the Kitchen switch gates Zone 2 (the old wiring)."""
 
     @field_validator("zones")
     @classmethod
@@ -179,6 +241,8 @@ class AmpConfig(_Model):
                             f"min_db and cap_db must be within {lo}..{hi} dB over serial",
                         )
                     )
+        elif self.surround is not None:
+            problems.append(("surround", 'requires driver = "serial" (IR has no mode control)'))
         _rule_errors(problems)
         return self
 
@@ -399,6 +463,17 @@ class Config(_Model):
                         (f"targets[{i}].zones", f"{zone} is already driven by {driven_by[zone]}")
                     )
                 driven_by.setdefault(zone, t.key)
+        if self.amp.surround is not None:
+            # The kitchen is main's surround channels; Zone 2 is a separate area (outdoor).
+            for i, t in enumerate(self.targets):
+                if set(t.zones) == set(ZoneId):
+                    problems.append(
+                        (f"targets[{i}].zones", "must not drive both zones with [amp.surround]")
+                    )
+            if ZoneId.ZONE2 in self.record_player.zones:
+                problems.append(
+                    ("record_player.zones", "must not include zone2 with [amp.surround]")
+                )
         if self.network.layout == "ports":
             if self.network.address is None:
                 problems.append(("network.address", 'required for layout "ports"'))

@@ -14,7 +14,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
-from amp.rig import shipped_config_data
+from amp.rig import per_zone_config_data
 from amp.test_reconciler_properties import (
     CONFIG,
     LOW_CAP_CONFIG,
@@ -34,7 +34,7 @@ from stereo.events import HaCommand
 
 from .rig import ControllerRig
 
-OPTION2: Config = validate_config(shipped_config_data("option2.toml"), source="option2")
+PER_ZONE: Config = validate_config(per_zone_config_data(), source="per zone")
 
 RECEIVER_KINDS = ["active_start", "active_end", "pause", "resume", "process_exited"]
 VOLUMES = st.one_of(
@@ -181,13 +181,13 @@ class LowCapMachine(ControllerMachine):
     cfg = LOW_CAP_CONFIG
 
 
-class Option2Machine(ControllerMachine):
-    cfg = OPTION2
+class PerZoneMachine(ControllerMachine):
+    cfg = PER_ZONE
 
 
 TestOption1 = Option1Machine.TestCase
 TestOption1.settings = SETTINGS
 TestLowCap = LowCapMachine.TestCase
 TestLowCap.settings = SETTINGS
-TestOption2 = Option2Machine.TestCase
-TestOption2.settings = SETTINGS
+TestPerZone = PerZoneMachine.TestCase
+TestPerZone.settings = SETTINGS

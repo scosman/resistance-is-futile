@@ -1,6 +1,14 @@
 import pytest
 
-from stereo.amp.model import AmpState, LevelRange, ZoneId, ZoneState, db_to_level, level_to_db
+from stereo.amp.model import (
+    AmpState,
+    LevelRange,
+    ZoneDesired,
+    ZoneId,
+    ZoneState,
+    db_to_level,
+    level_to_db,
+)
 
 
 @pytest.mark.parametrize(("db", "level"), [(-40.0, -80), (-7.5, -15), (0.0, 0), (-80.5, -161)])
@@ -54,3 +62,9 @@ def test_amp_state_standby_and_with_zone() -> None:
     assert state.zones[ZoneId.MAIN].on is False  # unchanged original
     assert not state.with_zone(ZoneId.ZONE2, on=True).standby
     assert state.ready_at == float("-inf")
+
+
+def test_surround_defaults_to_none() -> None:
+    """Unknown until read; no mode control unless the Controller asks for one."""
+    assert ZoneState(True, "dvd", LevelRange.at(-80)).surround is None
+    assert ZoneDesired(True, "dvd", -80).surround is None

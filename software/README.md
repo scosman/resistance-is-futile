@@ -5,7 +5,7 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 | Path | What |
 | --- | --- |
 | `src/stereo/` | The service and CLI (`stereo run`, `status`, `doctor`, `ir ...`, `serial ...`) |
-| `config/` | `option1.toml` (one "Stereo" target for both zones), `option2.toml` (one target per zone), shared `common.toml` |
+| `config/` | `option1.toml` (one "Stereo" target for both zones), `all_denon.toml` (all speakers on the Denon: "Stereo" on main, "Outdoor Speakers" on Zone 2), shared `common.toml` |
 | `.env.example` | Secrets template; `install.sh` copies it to the git-ignored `.env` |
 | `install.sh` | In-container installer (idempotent) |
 | `systemd/` | `stereo.service` and the `nqptp` drop-in, installed by `install.sh` |

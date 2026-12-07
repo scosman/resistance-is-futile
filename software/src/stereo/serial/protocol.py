@@ -36,7 +36,42 @@ INPUTS: dict[ZoneId, dict[str, str]] = {ZoneId.MAIN: _SOURCES, ZoneId.ZONE2: dic
 hdp, sat and tape have no code here."""
 CODE_TO_INPUT: dict[str, str] = {code: name for name, code in _SOURCES.items()}
 
-type Query = Literal["PW", "ZM", "MV", "SI", "Z2", "MU"]
+SETTABLE_MODES = frozenset(
+    {
+        "DIRECT",
+        "PURE DIRECT",
+        "STEREO",
+        "STANDARD",
+        "DOLBY DIGITAL",
+        "DTS SURROUND",
+        "7CH STEREO",
+        "ROCK ARENA",
+        "JAZZ CLUB",
+        "MONO MOVIE",
+        "MATRIX",
+        "VIDEO GAME",
+        "VIRTUAL",
+    }
+)
+"""The surround modes `MS` sets (v5.4.0 pp.7-8). `5CH STEREO` is an event only."""
+_REPORTED_AS: dict[str, frozenset[str]] = {"7CH STEREO": frozenset({"7CH STEREO", "5CH STEREO"})}
+"""`MS7CH STEREO` runs as 5CH STEREO when the surround back amps are assigned to Zone 2."""
+
+CHANNELS = ("FL", "FR", "C", "SW", "SL", "SR", "SBL", "SBR")
+"""The channels `CV` sets (v5.4.0 p.5)."""
+CHANNEL_RANGE: tuple[Level, Level] = (-24, 24)
+"""-12 .. +12 dB in half-dB (`CV38` .. `CV62`)."""
+ROOM_EQ = ("AUDYSSEY", "BYP.LR", "FLAT", "MANUAL", "OFF")
+"""The `PSROOM EQ:` values."""
+ROOM_EQ_QUERY = "PSROOM EQ: ?"
+"""The document's spelling, with the space."""
+
+type Query = Literal["PW", "ZM", "MV", "SI", "Z2", "MU", "MS", "CV"]
+
+
+def mode_reported(want: str, reported: str | None) -> bool:
+    """Whether an amp reporting `reported` is in the mode `want` was set to."""
+    return reported is not None and reported in _REPORTED_AS.get(want, frozenset({want}))
 
 
 @dataclass(frozen=True)
@@ -71,11 +106,39 @@ class Mute:
 
 
 @dataclass(frozen=True)
+class SurroundMode:
+    """Main's surround mode."""
+
+    name: str
+    """The text after `MS`, e.g. "5CH STEREO"."""
+
+
+@dataclass(frozen=True)
+class ChannelLevel:
+    """One channel's level in main's current surround mode."""
+
+    channel: str
+    """One of `CHANNELS`, or "SB" (a single surround back speaker)."""
+    level: Level | None
+    """Half-dB from 0 dB; None: the subwoofer off (`CVSW 00`)."""
+
+
+@dataclass(frozen=True)
+class RoomEq:
+    """Audyssey (Room EQ) in main's current surround mode."""
+
+    value: str
+    """The text after `PSROOM EQ:`, e.g. "OFF"."""
+
+
+@dataclass(frozen=True)
 class Unknown:
     raw: str
 
 
-type Message = Power | ZonePower | Volume | Input | Mute | Unknown
+type Message = (
+    Power | ZonePower | Volume | Input | Mute | SurroundMode | ChannelLevel | RoomEq | Unknown
+)
 
 
 # --- encoding ------------------------------------------------------------------------------
@@ -112,6 +175,29 @@ def encode_query(what: Query) -> str:
     return f"{what}?"
 
 
+def encode_mode(name: str) -> str:
+    if name not in SETTABLE_MODES:
+        raise ValueError(f"{name!r} is not a surround mode the amp sets")
+    return f"MS{name}"
+
+
+def encode_channel_level(channel: str, level: Level) -> str:
+    """`CVSL 38` for -12 dB, `CVSL 445` for -5.5 dB (the space is the document's)."""
+    if channel not in CHANNELS:
+        raise ValueError(f"unknown channel {channel!r} (one of: {', '.join(CHANNELS)})")
+    lo, hi = CHANNEL_RANGE
+    if not lo <= level <= hi:
+        raise ValueError(f"{channel}: {level / 2} dB is outside {lo / 2}..{hi / 2} dB")
+    v = level + 100
+    return f"CV{channel} {v // 2:02d}" + ("5" if v % 2 else "")
+
+
+def encode_room_eq(value: str) -> str:
+    if value not in ROOM_EQ:
+        raise ValueError(f"unknown Room EQ {value!r} (one of: {', '.join(ROOM_EQ)})")
+    return f"PSROOM EQ:{value}"
+
+
 def _prefix(zone: ZoneId) -> str:
     return "ZM" if zone == ZoneId.MAIN else "Z2"
 
@@ -119,6 +205,8 @@ def _prefix(zone: ZoneId) -> str:
 # --- parsing -------------------------------------------------------------------------------
 
 _LEVEL = re.compile(r"^(\d\d)(5?)$")
+_CHANNEL_LEVEL = re.compile(r"^CV(SBL|SBR|SB|FL|FR|SL|SR|SW|C) (\d\d)(5?)$")
+_ROOM_EQ_PREFIX = "PSROOM EQ:"
 _SIMPLE: dict[str, Message] = {
     "PWON": Power(True),
     "PWSTANDBY": Power(False),
@@ -141,6 +229,13 @@ def parse(line: str) -> Message:
         return _volume(ZoneId.MAIN, line[2:], line)
     if line.startswith("SI") and len(line) > 2:
         return Input(ZoneId.MAIN, CODE_TO_INPUT.get(line[2:]))
+    if line.startswith("MS") and len(line) > 2 and not line.startswith("MSQUICK"):
+        return SurroundMode(line[2:])
+    if line.startswith("CV"):
+        return _channel_level(line)
+    if line.startswith(_ROOM_EQ_PREFIX):
+        value = line[len(_ROOM_EQ_PREFIX) :].strip()
+        return RoomEq(value) if value not in ("", "?") else Unknown(line)
     if line.startswith("Z2") and len(line) > 2:
         rest = line[2:]
         if rest[0].isdigit():
@@ -168,3 +263,19 @@ def _volume(zone: ZoneId, digits: str, line: str) -> Message:
     if not lo <= level <= hi:
         return Unknown(line)
     return Volume(zone, level)
+
+
+def _channel_level(line: str) -> Message:
+    """`CVEND` (later models' end marker), `CVFL UP` and levels outside the range are
+    Unknown; `00` is only the subwoofer's "off"."""
+    match = _CHANNEL_LEVEL.match(line)
+    if match is None:
+        return Unknown(line)
+    channel, nn, half = match[1], int(match[2]), bool(match[3])
+    if nn == 0 and not half:
+        return ChannelLevel(channel, None) if channel == "SW" else Unknown(line)
+    level = (nn - 50) * 2 + half
+    lo, hi = CHANNEL_RANGE
+    if not lo <= level <= hi:
+        return Unknown(line)
+    return ChannelLevel(channel, level)

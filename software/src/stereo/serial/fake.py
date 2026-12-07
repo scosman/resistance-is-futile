@@ -2,9 +2,13 @@
 
 The model answers queries, applies and echoes sets, wakes from standby on `PWON` with a burst
 of lines and then answers queries but ignores sets for the settle time, and answers `PW?` in
-standby with `PWSTANDBY` (measured live with the R118 strap). `FakeLink` delivers its lines
-through the clock (virtual time in tests); `serve_pty` puts it on the far end of a real pty so
-`DenonLink` can open it.
+standby with `PWSTANDBY` (measured live with the R118 strap). Main's surround mode follows the
+protocol's rules (v5.4.0 p.4): a mode per input, recalled with the input (D, E); a mode change
+sends the old mode, the new one (G), then every channel level (B, C); setting the current mode
+again sends only the mode (F). Channel levels and Room EQ are kept per mode.
+
+`FakeLink` delivers its lines through the clock (virtual time in tests); `serve_pty` puts it on
+the far end of a real pty so `DenonLink` can open it.
 """
 
 import asyncio
@@ -13,18 +17,25 @@ import math
 import os
 import tty
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from stereo.amp.model import Level, ZoneId
 from stereo.clock import Clock, TimerHandle
 from stereo.serial import protocol
 from stereo.serial.link import LineHandler, LinkDown, StateHandler
-from stereo.serial.protocol import Input, Volume, ZonePower
+from stereo.serial.protocol import ChannelLevel, Input, RoomEq, SurroundMode, Volume, ZonePower
 
 MAIN, ZONE2 = ZoneId.MAIN, ZoneId.ZONE2
 WAKE_BURST = ("MUOFF", "PSFRONT A")
 """After `PWON` and the zone lines (as a real AVR-2308 did; `PSFRONT A` is undocumented)."""
+DEFAULT_MODE = "STEREO"
+DEFAULT_ROOM_EQ = "AUDYSSEY"
+_FRONT_ONLY = ("FL", "FR", "SW")
+_MODE_CHANNELS = {"STEREO": _FRONT_ONLY, "DIRECT": _FRONT_ONLY, "PURE DIRECT": _FRONT_ONLY}
+"""Channels a mode plays (the rest report 0 dB, rule C); a mode not listed plays them all."""
+_BURST_CHANNELS = ("FL", "FR", "C", "SW", "SL", "SR")
+"""Every channel line of a CV burst, plus SBL/SBR when the SB amps aren't on Zone 2."""
 
 
 @dataclass
@@ -34,6 +45,14 @@ class FakeZone:
     input: str
     """Protocol code, e.g. "CD"."""
     level: Level
+    modes: dict[str, str] = field(default_factory=dict)
+    """Main only: input code -> the mode last set on it (`DEFAULT_MODE` if none)."""
+    sb_zone2: bool = True
+    """Main only: the SB amps are on Zone 2 (Amp Assign), so 7CH STEREO reports as 5CH."""
+    levels: dict[str, dict[str, Level | None]] = field(default_factory=dict)
+    """Main only: reported mode -> channel -> level (0 dB if none)."""
+    room_eq: dict[str, str] = field(default_factory=dict)
+    """Main only: reported mode -> Room EQ (`DEFAULT_ROOM_EQ` if none)."""
 
 
 def default_zones() -> dict[ZoneId, FakeZone]:
@@ -77,6 +96,30 @@ class FakeDenon:
         """The zone is playing: chassis on and the zone switched on."""
         return self.power and self.zones[zone].on
 
+    @property
+    def mode(self) -> str:
+        """Main's mode as set (e.g. "7CH STEREO"), for its current input."""
+        main = self.zones[MAIN]
+        return main.modes.get(main.input, DEFAULT_MODE)
+
+    @property
+    def reported_mode(self) -> str:
+        """Main's mode as the amp reports it (e.g. "5CH STEREO")."""
+        if self.mode == "7CH STEREO" and self.zones[MAIN].sb_zone2:
+            return "5CH STEREO"
+        return self.mode
+
+    def channel_level(self, channel: str) -> Level | None:
+        """`channel`'s level as reported in main's current mode (0 dB if the mode doesn't use
+        it, rule C)."""
+        if channel not in self._channels():
+            return 0
+        return self.zones[MAIN].levels.get(self.reported_mode, {}).get(channel, 0)
+
+    @property
+    def current_room_eq(self) -> str:
+        return self.zones[MAIN].room_eq.get(self.reported_mode, DEFAULT_ROOM_EQ)
+
     # --- the wire ------------------------------------------------------------------------
 
     def feed(self, cmd: str) -> list[str]:
@@ -117,6 +160,12 @@ class FakeDenon:
             case "Z2?":
                 z = self.zones[ZONE2]
                 return [self._zone_power_line(ZONE2), f"Z2{z.input}", self._level_line(ZONE2)]
+            case "MS?":
+                return [f"MS{self.reported_mode}"]
+            case "CV?":
+                return self._cv_burst()
+            case protocol.ROOM_EQ_QUERY:
+                return [f"PSROOM EQ:{self.current_room_eq}"]
         match protocol.parse(cmd):
             case ZonePower(zone, on) if cmd in ("ZMON", "ZMOFF", "Z2ON", "Z2OFF"):
                 self.zones[zone].on = on
@@ -125,12 +174,54 @@ class FakeDenon:
                 self.zones[zone].level = min(level, self.limit.get(zone, level))
                 return self._echo(self._level_line(zone))
             case Input(zone, name) if name is not None:
+                before = self.reported_mode
                 self.zones[zone].input = protocol.INPUTS[zone][name]
+                return [*self._echo(cmd), *self._recalled_mode(zone, before)]
+            case _ if not self.on(MAIN):
+                return []  # main's mode, channel levels and Room EQ need main on
+            case SurroundMode(name) if name in protocol.SETTABLE_MODES:
+                return self._change_mode(name)
+            case ChannelLevel(channel, level) if channel in self._channels():
+                return self._set_channel_level(channel, level)
+            case RoomEq(value) if value in protocol.ROOM_EQ:
+                self.zones[MAIN].room_eq[self.reported_mode] = value
                 return self._echo(cmd)
         return []
 
     def _echo(self, line: str) -> list[str]:
         return [line] if self.echo_sets else []
+
+    def _burst_channels(self) -> tuple[str, ...]:
+        return (*_BURST_CHANNELS, *(() if self.zones[MAIN].sb_zone2 else ("SBL", "SBR")))
+
+    def _channels(self) -> tuple[str, ...]:
+        """The channels the current mode plays."""
+        return _MODE_CHANNELS.get(self.mode, self._burst_channels())
+
+    def _cv_burst(self) -> list[str]:
+        """Every channel's level in the current mode (rules B, C)."""
+        return [_cv_line(ch, self.channel_level(ch)) for ch in self._burst_channels()]
+
+    def _change_mode(self, name: str) -> list[str]:
+        """Main's mode set to `name` (on its current input): the lines the amp sends."""
+        before = self.reported_mode
+        if name == self.mode:
+            return [f"MS{before}"]  # rule F
+        main = self.zones[MAIN]
+        main.modes[main.input] = name
+        return [f"MS{before}", f"MS{self.reported_mode}", *self._cv_burst()]  # rules G, B
+
+    def _recalled_mode(self, zone: ZoneId, before: str) -> list[str]:
+        """After an input change: the input's own mode, if it differs (rules D, E)."""
+        if zone != MAIN or self.reported_mode == before:
+            return []
+        return [f"MS{self.reported_mode}", *self._cv_burst()]
+
+    def _set_channel_level(self, channel: str, level: Level | None) -> list[str]:
+        if level == self.channel_level(channel):
+            return []  # like MV: a set to the current value isn't echoed
+        self.zones[MAIN].levels.setdefault(self.reported_mode, {})[channel] = level
+        return self._echo(_cv_line(channel, level))
 
     def _wake(self) -> list[str]:
         self.power = True
@@ -153,9 +244,19 @@ class FakeDenon:
             self._emit(self._level_line(zone))
 
     def remote_input(self, zone: ZoneId, name: str) -> None:
+        before = self.reported_mode
         self.zones[zone].input = protocol.INPUTS[zone][name]
         if self.power:
             self._emit(protocol.encode_input(zone, name))
+            for line in self._recalled_mode(zone, before):
+                self._emit(line)
+
+    def remote_mode(self, name: str) -> None:
+        """Main's mode changed with the remote or the front panel; nothing while main is
+        off."""
+        if self.on(MAIN):
+            for line in self._change_mode(name):
+                self._emit(line)
 
     def remote_power(self, zone: ZoneId | None, on: bool) -> None:
         """`zone` None: the chassis (power button); else that zone's on/off."""
@@ -187,6 +288,10 @@ class FakeDenon:
     def _emit(self, line: str) -> None:
         for emit in self._listeners:
             emit(line)
+
+
+def _cv_line(channel: str, level: Level | None) -> str:
+    return f"CV{channel} 00" if level is None else protocol.encode_channel_level(channel, level)
 
 
 class FakeLink:
