@@ -78,7 +78,7 @@ def test_all_denon_loads() -> None:
     assert [t.key for t in config.targets] == ["stereo", "outdoor"]
     main, zone2 = config.amp.zones[ZoneId.MAIN], config.amp.zones[ZoneId.ZONE2]
     assert (main.airplay_input, main.cap_db) == ("dvd", -7.5)  # from common.toml
-    assert (zone2.airplay_input, zone2.cap_db, zone2.min_db) == ("cd", -12.0, -70.0)
+    assert (zone2.airplay_input, zone2.cap_db, zone2.min_db) == ("cd", -9.0, -70.0)
     stereo, outdoor = config.target("stereo"), config.target("outdoor")
     assert config.zone_owner(ZoneId.MAIN) == stereo and config.zone_owner(ZoneId.ZONE2) == outdoor
     assert (stereo.kind, stereo.output, stereo.port) == ("denon", "hw:CARD=HD,DEV=1", 7000)

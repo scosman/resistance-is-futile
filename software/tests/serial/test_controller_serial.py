@@ -351,7 +351,7 @@ async def test_outdoor_alone_wakes_the_amp_for_zone2_and_ends_in_standby(
     await stack.post(ReceiverEvent("outdoor", "volume", 0.0))
     await stack.post(ReceiverEvent("outdoor", "active_start"))
     assert amp.sets_since(0) == ["PWON", "Z2ON", "Z2CD", encode_level(ZONE2, zone2.cap_level)]
-    assert zone2.cap_level == dbl(-12.0)
+    assert zone2.cap_level == dbl(-9.0)
     assert not amp.model.on(MAIN)
     mark = amp.mark()
     await stack.post(ReceiverEvent("outdoor", "volume", -15.0))
