@@ -406,3 +406,42 @@ async def test_outdoor_volume_slider_while_idle_sends_nothing(
     assert stack.amp_rig.sent() == ["PW?"]
     zone2 = VolumeCurve.for_zone(stack.cfg.amp.zones[ZONE2])
     assert stack.controller.status.zone2_volume_pct == zone2.to_pct(zone2.from_pct(50.0))
+
+
+async def test_outdoor_alone_from_standby_with_main_last_on(
+    make_stack: Callable[..., Stack],
+) -> None:
+    """Regression: the live failure where outdoor alone looped on PWON because the wake
+    brought main back and ZMOFF (before Z2ON) put the amp back in standby."""
+    # Main was the last zone on; both off now (standby).
+    stack = await all_denon(make_stack, zones=zones((True, "DVD", -60.0), (False, "DVD", -60.0)))
+    amp = stack.amp_rig
+    zone2 = VolumeCurve.for_zone(stack.cfg.amp.zones[ZONE2])
+    await stack.post(ReceiverEvent("outdoor", "volume", -15.0))
+    await stack.post(ReceiverEvent("outdoor", "active_start"))
+    # Exactly one PWON (no loop), Zone 2 on at its level, main off, amp on.
+    pwon_count = sum(1 for cmd in amp.sent() if cmd == "PWON")
+    assert pwon_count == 1
+    assert amp.model.on(ZONE2)
+    assert not amp.model.on(MAIN)
+    assert amp.model.power
+    z2_level = encode_level(ZONE2, zone2.from_airplay(-15.0))
+    sets = amp.sets_since(0)
+    assert "Z2ON" in sets and "Z2CD" in sets and z2_level in sets
+    # Zone 2 on comes before main off (the fix).
+    assert sets.index("Z2ON") < sets.index("ZMOFF")
+    # Outdoor ends: standby after the delay.
+    await stack.post(ReceiverEvent("outdoor", "pause"))
+    await amp.advance(stack.cfg.schedule.standby_delay_s + 1)
+    await stack.settle()
+    # Z2OFF triggers auto-standby (main is already off): the service sees PWSTANDBY and
+    # does not need to send one.
+    assert not amp.model.power
+
+
+async def test_standby_delay_is_1_min_on_all_denon(
+    make_stack: Callable[..., Stack],
+) -> None:
+    """The all_denon config overrides standby_delay_s to 60 s."""
+    stack = await all_denon(make_stack)
+    assert stack.cfg.schedule.standby_delay_s == 60

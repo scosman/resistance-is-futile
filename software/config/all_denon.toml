@@ -23,6 +23,9 @@ room_eq = "OFF"                # Audyssey was calibrated for the JBLs' room
 [amp.surround.modes.STEREO]
 levels_db = { FL = 0.0, FR = 0.0 }
 
+[schedule]
+standby_delay_s = 60               # 1 min (common.toml default: 300)
+
 [record_player]
 zones = ["main"]
 

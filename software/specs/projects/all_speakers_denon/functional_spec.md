@@ -24,7 +24,7 @@ The coding runs in a new session. These are the user's decisions; do not ask the
 | D8 | A surround mode changed at the amp (remote, front panel) is **not adopted**. The service sets its mode again at its next edge (input change, power-on, Kitchen switch change, Fix). Same rule as inputs today. |
 | D9 | When main goes to standby after idle, the service first sets the mode back to `7CH STEREO` (kitchen on), so the next power-on starts in the right mode with no mode-change gap. |
 | D10 | Outdoor volume: the "Outdoor Speakers" AirPlay volume maps to the Zone 2 level through the Zone 2 curve (the same as "Stereo" → main). Zone 2 curve: `min_db` -70, `cap_db` **-12** (up from -19), tuned live. |
-| D11 | Outdoor standby: the same 5 min timeout as main (`schedule.standby_delay_s`) after a pause or stop, then Zone 2 off. |
+| D11 | Outdoor standby: the same timeout as main (`schedule.standby_delay_s`) after a pause or stop, then Zone 2 off. `all_denon.toml` overrides the standby delay to 1 min (was 5 min in `common.toml`). |
 | D12 | The record player plays in the main zone only (JBLs, plus the kitchen through the mode). Not outdoors. |
 | D13 | No "Outdoor Speakers" HA switch: outdoor on/off is AirPlay only. The user changes the HomeKit "outdoor speakers off at 9 pm" automation to "pause at 8 pm" and adds "pause at 9:30" (HomeKit, the user's work). **Amended 2026-12-07 (the user):** an HA **"Outdoor volume"** slider sets the Zone 2 level, just like the indoor "Volume" slider sets main's (see Home Assistant below). Still no outdoor switch. |
 | D14 | No latency correction between indoor (optical, DSP) and outdoor (analog Zone 2): about 5–10 ms, and the two areas do not overlap (unlike kitchen and JBLs). Revisit only if the user notices. |

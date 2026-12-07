@@ -202,6 +202,10 @@ case "zone2_volume":
 - `_read_all`: `_MAIN_READ` gets `("MS", SurroundMode)` after `SI?`. `_standby_unknown` / `_unknown_zone` set `surround=None`.
 - `describe()` adds the mode for main: `main=on,dvd,-40.0dB,5CH STEREO`.
 
+### Zone order
+
+`_pass` steps zones that are wanted on before zones going off (`_zone_order`). On the real AVR-888, switching off the last zone that is on puts the chassis in standby by itself (`PWSTANDBY`). Without this order, a wake for Zone 2 alone (outdoor from standby, main was the last zone on) would turn main off before Zone 2 goes on, triggering auto-standby and looping on `PWON`.
+
 ### The mode step
 
 In `_zone_step(MAIN)`, desired on, after the level:
@@ -274,6 +278,7 @@ Model the mode rules so the driver is tested against them:
 - `PSROOM EQ: ?` → `PSROOM EQ:<v>`; `PSROOM EQ:<v>` → store, echo.
 - Sets during the settle are ignored (existing rule).
 - `remote_mode(name)`: a change at the amp (emits `MS<old>`, `MS<new>`, burst).
+- `auto_standby: bool = True`: a zone-off command (`ZMOFF`/`Z2OFF`, and `remote_power(zone, False)`) that leaves no zone on puts the chassis in standby and emits `PWSTANDBY` after the zone line (the real AVR-888's behaviour). `False` disables it for tests that send their own `PWSTANDBY`.
 - `describe_fake` (tools) prints main's mode.
 
 ## HA bridge (`ha/bridge.py`)

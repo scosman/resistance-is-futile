@@ -22,7 +22,7 @@ triggers:
     id: turntable_off
     entity_id: sensor.grillplats_plug_power
     below: 5
-    for: "00:00:30"
+    for: "00:00:05"
 actions:
   - choose:
       - conditions:

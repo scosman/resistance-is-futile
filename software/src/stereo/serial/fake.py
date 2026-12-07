@@ -70,17 +70,22 @@ class FakeDenon:
         settle_s: float = 4.0,
         echo_sets: bool = True,
         standby_silent: bool = False,
+        auto_standby: bool = True,
         ignore: Callable[[str], bool] = lambda cmd: False,
         power: bool = False,
         zones: Mapping[ZoneId, FakeZone] | None = None,
         limit: Mapping[ZoneId, Level] | None = None,
     ) -> None:
         """`ignore(cmd)`: commands dropped without a reply (an old Denon ignores what it doesn't
-        take). `limit`: the amp's Volume Limit per zone; sets above it land on it."""
+        take). `limit`: the amp's Volume Limit per zone; sets above it land on it.
+        `auto_standby`: the chassis goes to standby by itself when the last zone is switched
+        off (the real AVR-888's behaviour); False disables it (for tests that send their own
+        `PWSTANDBY`)."""
         self._clock = clock
         self.settle_s = settle_s
         self.echo_sets = echo_sets
         self.standby_silent = standby_silent
+        self.auto_standby = auto_standby
         self.ignore = ignore
         self.power = power
         self.mains_on = True
@@ -172,7 +177,11 @@ class FakeDenon:
         match protocol.parse(cmd):
             case ZonePower(zone, on) if cmd in ("ZMON", "ZMOFF", "Z2ON", "Z2OFF"):
                 self.zones[zone].on = on
-                return self._echo(self._zone_power_line(zone))
+                lines = self._echo(self._zone_power_line(zone))
+                if not on and self.auto_standby and not any(z.on for z in self.zones.values()):
+                    self.power = False
+                    lines.append("PWSTANDBY")
+                return lines
             case Volume(zone, level) if level is not None:
                 self.zones[zone].level = min(level, self.limit.get(zone, level))
                 return self._echo(self._level_line(zone))
@@ -282,6 +291,9 @@ class FakeDenon:
         self.zones[zone].on = on
         if self.power:
             self._emit(self._zone_power_line(zone))
+            if not on and self.auto_standby and not any(z.on for z in self.zones.values()):
+                self.power = False
+                self._emit("PWSTANDBY")
 
     def mains(self, on: bool) -> None:
         """Power at the wall: off is silent; back on, the amp is in standby."""

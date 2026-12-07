@@ -433,7 +433,8 @@ async def test_pwon_turns_back_off_a_zone_desired_off(
     rig.amp.set_desired(MAIN, off("cd", -50.0), playing=False)
     rig.amp.set_desired(ZONE2, on("cd", -40.0), playing=True)
     await rig.settle()
-    assert rig.sets_since(0) == ["PWON", "ZMOFF", "Z2ON", "Z240"]
+    # Zone 2 (wanted on) is stepped before main (going off): the amp stays on.
+    assert rig.sets_since(0) == ["PWON", "Z2ON", "Z240", "ZMOFF"]
     assert not rig.model.on(MAIN) and rig.model.on(ZONE2)
 
 
@@ -455,6 +456,22 @@ async def test_wake_sets_the_resume_level_before_switching_a_zone_back_off(
     assert rig.sets_since(mark) == ["PWON", "Z230", "Z2OFF"]  # Zone 2 counts from -80 dB
     assert rig.model.on(MAIN) and not rig.model.on(ZONE2)
     assert rig.model.zones[ZONE2].level == dbl(-50.0)
+
+
+async def test_zone_going_on_is_stepped_before_zone_going_off(
+    make_rig: Callable[..., SerialRig],
+) -> None:
+    """When a wake brings back a zone that nothing wants on, the zone going on is processed
+    first so the amp never has no zone on (which triggers auto-standby on the real AVR-888)."""
+    # Main was on, Zone 2 off; standby, then only Zone 2 starts.
+    rig = await started(make_rig, zones=zones((True, "CD", -50.0), (False, "CD", -50.0)))
+    rig.amp.set_desired(ZONE2, on("cd", -40.0), playing=True)
+    await rig.settle()
+    sets = rig.sets_since(0)
+    # Zone 2 goes on before main is turned off: the amp never has no zone on.
+    assert sets.index("Z2ON") < sets.index("ZMOFF")
+    assert rig.model.on(ZONE2) and not rig.model.on(MAIN)
+    assert rig.model.power  # the chassis stayed on the whole time
 
 
 async def test_adopt_during_power_on_keeps_the_input_to_send(
@@ -820,10 +837,13 @@ async def test_park_mode_not_sent_to_main_already_off(
     await rig.settle()
     rig.model.remote_power(MAIN, False)
     await rig.settle()
+    # The amp auto-standby fires (the last zone went off at the amp), so it is
+    # already in standby; the service sends nothing.
+    assert not rig.model.power
     mark = rig.mark()
     rig.amp.set_desired(MAIN, off("dvd", -60.0, KON), playing=False)
     await rig.settle()
-    assert rig.sent_since(mark) == ["PWSTANDBY"]
+    assert rig.sent_since(mark) == []
 
 
 async def test_a_mode_changed_at_the_amp_is_shown_not_undone(
@@ -926,12 +946,14 @@ async def test_fix_with_main_off_skips_the_settings(
     rig = await surround_on(make_rig)
     rig.model.remote_power(MAIN, False)
     await rig.settle()
+    # The amp auto-standby fires (the last zone went off at the amp).
+    assert not rig.model.power
     caplog.set_level(logging.INFO)
     mark = rig.mark()
     job = FixJob((MAIN,))
     rig.amp.request(job)
     await rig.settle()
-    assert rig.sent_since(mark) == READ
+    assert rig.sent_since(mark) == ["PW?"]  # standby: only PW? answered
     assert rig.jobs == [(job, "done")]
     assert "amp settings need main on" in caplog.text
 

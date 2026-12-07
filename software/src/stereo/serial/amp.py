@@ -327,7 +327,7 @@ class SerialAmp:
         ):
             await self._power_on()
             return None
-        for zone in ZoneId:
+        for zone in self._zone_order():
             if await self._zone_step(zone):
                 return None
         for run in self._fixes:
@@ -403,6 +403,18 @@ class SerialAmp:
                 w = self._want[zone]
                 if self._state.zones[zone].on is True and w.on.want is True:
                     w.input.done = w.level.done = None
+
+    def _zone_order(self) -> list[ZoneId]:
+        """Zones wanted on before zones going off: a zone-off that leaves no zone on puts the
+        chassis in standby (the amp does it by itself), so a zone going on must be first."""
+        on_first: list[ZoneId] = []
+        rest: list[ZoneId] = []
+        for zone in ZoneId:
+            if self._want[zone].on.want is True:
+                on_first.append(zone)
+            else:
+                rest.append(zone)
+        return on_first + rest
 
     # --- per zone ------------------------------------------------------------------------
 

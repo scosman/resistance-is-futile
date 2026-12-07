@@ -84,6 +84,36 @@ def test_standby_silent_suppresses_pw_answer() -> None:
     assert amp.feed("PW?") == []  # silent: no answer (simulates no mains)
 
 
+def test_auto_standby_when_the_last_zone_goes_off() -> None:
+    amp, _ = model(power=True, zones=zones((True, "CD", -50.0), (False, "CD", -50.0)))
+    # ZMOFF leaves no zone on: the amp sends the zone line, then PWSTANDBY.
+    assert amp.feed("ZMOFF") == ["ZMOFF", "PWSTANDBY"]
+    assert not amp.power
+    # With both zones on, turning one off does not trigger standby.
+    amp2, _ = model(power=True, zones=zones((True, "CD", -50.0), (True, "CD", -50.0)))
+    assert amp2.feed("ZMOFF") == ["ZMOFF"]
+    assert amp2.power
+    assert amp2.feed("Z2OFF") == ["Z2OFF", "PWSTANDBY"]
+    assert not amp2.power
+
+
+def test_auto_standby_from_remote_power() -> None:
+    amp, _ = model(power=True, zones=zones((True, "CD", -50.0), (False, "CD", -50.0)))
+    lines: list[str] = []
+    amp.listen(lines.append)
+    amp.remote_power(MAIN, False)
+    assert lines == ["ZMOFF", "PWSTANDBY"]
+    assert not amp.power
+
+
+def test_auto_standby_disabled() -> None:
+    amp, _ = model(
+        power=True, auto_standby=False, zones=zones((True, "CD", -50.0), (False, "CD", -50.0))
+    )
+    assert amp.feed("ZMOFF") == ["ZMOFF"]
+    assert amp.power  # the chassis stays on
+
+
 def test_changes_at_the_amp_are_emitted() -> None:
     amp, _ = model(power=True)
     lines: list[str] = []
@@ -184,6 +214,8 @@ def test_mode_sets_ignored_unless_settable_main_on_and_settled() -> None:
     amp = in_7ch()
     for cmd in ("MS5CH STEREO", "MSQUICK1", "MSstereo"):
         assert amp.feed(cmd) == []
+    # Zone 2 on so the chassis stays on when main goes off (auto-standby).
+    amp.feed("Z2ON")
     amp.feed("ZMOFF")
     assert amp.feed("MSSTEREO") == []
     assert amp.feed("CVSL 44") == []
@@ -214,6 +246,7 @@ def test_input_change_recalls_the_inputs_mode() -> None:
 def test_input_change_with_main_off_sends_no_mode_lines() -> None:
     # Chassis on for Zone 2, main off: assumed like the mode sets (ignored with main off).
     amp = in_7ch()
+    amp.feed("Z2ON")  # Zone 2 on so the chassis stays on when main goes off
     amp.feed("ZMOFF")
     assert amp.feed("SIPHONO") == ["SIPHONO"]
     lines: list[str] = []

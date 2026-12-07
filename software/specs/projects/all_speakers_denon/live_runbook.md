@@ -2,7 +2,7 @@
 
 The live phase of [`implementation_plan.md`](implementation_plan.md). The user runs Claude locally on the Mac; Claude runs the commands over SSH to container 120 (`../AGENTS.md`: SSH outside the sandbox, container only, ask before deploy/restart). The user does the wiring, the amp menu and the listening. Results go into `../../../TEST_RESULTS.md` under an "All speakers on the Denon" heading as each part finishes.
 
-**Designed to save the user's time:** one trip to the basement (Part A), then everything from the main floor. Waits (the 5 min standby) overlap other checks. The coding phase checks every command, log line and entity name here against the built code.
+**Designed to save the user's time:** one trip to the basement (Part A), then everything from the main floor. Waits (the 1 min standby) overlap other checks. The coding phase checks every command, log line and entity name here against the built code.
 
 Safety for the bench steps: levels at or below -30 dB unless the user asks (`stereo serial` refuses higher); the service never goes above a zone's cap.
 
@@ -75,13 +75,13 @@ The service's lines for this test (INFO; the serial commands themselves are DEBU
 1. **Stereo:** play to "Stereo". Expect: main on, DVD, "Main surround mode" = 5CH STEREO, JBLs + kitchen; the amp's display shows a digital (PCM) signal. No `surround mode` line at start (the amp was left in 5CH STEREO on DVD). Phone volume moves main; HA Volume slider too.
 2. **Kitchen switch:** off while playing → `surround mode zone=main mode=STEREO reason=switch`, kitchen silent, JBLs same level; on → back. Pause, resume: the switch keeps its state within the session.
 3. **Outdoor, with Stereo playing:** play to "Outdoor Speakers" (an AirPlay group with Stereo, then different music). Expect: Zone 2 on, CD, level from the outdoor AirPlay slider; main untouched. The user checks the outdoor level; AirPlay slider to 100% → Zone 2 at the cap (-12 dB). Tune the cap with the user (note the value; it goes in the config at the end). Then the HA **"Outdoor volume"** slider: it shows the AirPlay level, moving it moves Zone 2 (the "Zone 2 volume" sensor) and not main; the next outdoor AirPlay volume change takes over again.
-4. **Outdoor stop:** stop the outdoor stream. The 5 min Zone 2 standby runs while steps 5–6 go on.
+4. **Outdoor stop:** stop the outdoor stream. The 1 min Zone 2 standby runs while steps 5–6 go on.
 5. **Record player:** turntable on (Record Player on through the HA automation) → main on Phono; the service reads the mode after the input change and sends one only if Phono's differs (then `surround mode … reason=input`; after Part B 7, none); kitchen plays. Kitchen switch off/on with the record. Turntable off → main back to Stereo (if playing).
 6. **Fix:** press "Fix stereo volume" while Stereo plays. Expect `surround mode … reason=fix` and `amp settings` lines for STEREO, then for 7CH STEREO (only the values that differ are sent: `sent=[]` after Part B, probably), two short gaps (Fix passes through the other mode), and it ends in the desired mode ("Main surround mode" 5CH STEREO).
-7. Check step 4: Zone 2 off ~5 min after the outdoor stop (`zone2` off in HA), main still on.
-8. **Park:** Kitchen switch off, then stop Stereo. After 5 min: `surround mode zone=main mode="7CH STEREO" reason=park` **before** main goes off, then standby (`sending PWSTANDBY`). The Kitchen switch is back on (session end).
+7. Check step 4: Zone 2 off ~1 min after the outdoor stop (`zone2` off in HA), main still on.
+8. **Park:** Kitchen switch off, then stop Stereo. After 1 min: `surround mode zone=main mode="7CH STEREO" reason=park` **before** main goes off, then standby (`sending PWSTANDBY`). The Kitchen switch is back on (session end).
 9. **Clean start:** play to "Stereo" again: `sending PWON`, main on DVD, no `surround mode` line (no gap at the start, D9).
-10. **Outdoor alone from standby:** stop Stereo, wait for standby (or use the wait from step 8 next time), play only to "Outdoor Speakers": `sending PWON`, then Zone 2 on, CD in HA (`Z2ON`, `Z2CD`); main stays off ("Main power" off). Stop it → standby after 5 min.
+10. **Outdoor alone from standby:** stop Stereo, wait for standby (or use the wait from step 8 next time), play only to "Outdoor Speakers": `sending PWON`, then Zone 2 on, CD in HA (`Z2ON`, `Z2CD`); main stays off ("Main power" off). Stop it → standby after 1 min.
 11. The Home app shows "Outdoor Speakers" as an AirPlay speaker (the old plug with the same name is still there until the deployment phase).
 
 ## Part D: finish the live phase
