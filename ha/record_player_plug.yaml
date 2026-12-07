@@ -1,5 +1,5 @@
 # HA automation: the record player's smart plug (IKEA GRILLPLATS, energy monitoring) drives the
-# stereo service's "Record Player" switch. Paste into HA: Settings → Automations → Create →
+# stereo service's "Record Player" switch. Paste into HA: Settings → Automations → "Turntable Amp Control" (or Create) →
 # ⋮ → Edit in YAML. The live copy is in HA; keep this file in sync with it.
 #
 # The plug stays on; it is used only to monitor power. Measured (2026-12-06): turntable off
@@ -9,7 +9,7 @@
 #
 # - Turntable switched on → Record Player on (the amp goes to Phono).
 # - Turntable switched off → Record Player off (the amp goes back to the AirPlay setup).
-alias: Record player plug
+alias: Turntable Amp Control
 description: Turntable power → the stereo's Record Player switch (stereo_v2/ha/record_player_plug.yaml)
 mode: queued
 triggers:
