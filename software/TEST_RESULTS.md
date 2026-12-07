@@ -184,3 +184,39 @@ Host: `install-host.sh --serial-number ABBLF71X` and `serial-passthrough.sh 120`
 | Resume from standby | audio back after the usual 6–7 s (user); state read 7.0 s after the session took the zones (main on; Zone 2 off from the standby), then Zone 2 on: both at the resume levels |
 | Remote: Zone 2 off while playing, input change | **dropped by the user**: not a real-use case; Fix realigns if needed |
 | Nightly | check the log on 2026-12-06 |
+
+## All speakers on the Denon (live phase, `specs/projects/all_speakers_denon/live_runbook.md`)
+
+### Prep (container 120, 2026-12-07)
+
+| Check | Result |
+| --- | --- |
+| Branch | container on `all-speakers-denon` (`1d4b702`), no restart; the old `live.toml` still runs. No install, dependency or unit changes on the branch |
+| `config/all_denon.toml` | loads on the container: serial, surround `7CH STEREO` / `STEREO`, Zone 2 cap -12 dB, main input `dvd`, record player main only; targets `stereo` (main, `hw:CARD=HD,DEV=1`, 7000), `outdoor` (zone2, `hw:CARD=HD,DEV=0`, 7002) |
+| X-Fi `DEV=0` (analog, `stream0`) | 48 or 96 kHz, 16 or 24 bit; no 44.1 kHz (shairport's `output_rate = 48000` fits) |
+| X-Fi `DEV=1` (optical, `stream1`) | 44.1, 48 or 96 kHz, 16 or 24 bit formats offered (bit depth on the wire not measured) |
+| X-Fi `DEV=2` (`stream2`) | same USB interface and endpoint as `DEV=1` (altsets 7–8, 44.1 / 48 kHz, "Bits: 0"): the S/PDIF non-PCM (encoded) mode. Not usable at the same time as `DEV=1`; not used |
+| `aplay -l` | lists the cards as the `stereo` user; as root "no soundcards found" (cause not checked; the service runs as `stereo`, so no effect) |
+
+### Part A: at the amp (2026-12-07)
+
+| Item | Result |
+| --- | --- |
+| Wiring | kitchen → Surround L/R; X-Fi optical → Denon **OPT 2**; JBLs unchanged on Front B. **Outdoor (SB / Zone 2) not wired yet** (later, before the outdoor checks) |
+| Menu | Amp Assign = ZONE2; speakers: center None, sub None, surround Large; distance all 12 ft; Room EQ (Audyssey) OFF; Tone Defeat ON |
+| Input Assign | per source, not a table (owner's manual p.34–37: Menu → 3. Input Setup → source shown in the title → 1. Assign → Digital In). **DVD/HDP → OPT2** (serial code `DVD`, so no config change) |
+| Optical test | `speaker-test -D hw:CARD=HD,DEV=1 -c 2 -r 48000 -t pink` (main on DVD, -46 dB): plays on the JBLs, left and right. One side sounds quieter (user; to look at later, maybe wiring). Trims all 0 dB, so not the amp's channel levels |
+
+### Part B: bench, record player on Phono, service stopped (2026-12-07)
+
+| Check | Result |
+| --- | --- |
+| `SIPHONO` | echo after **1.05 s** (after `PSFRONT B`), then `MSSTEREO`, `SDANALOG`, `DCAUTO`, the `CV` burst (all 9 channels), `MVMAX 98`. The mode was the same (STEREO) and the `MS` + `CV` lines came anyway: **rule E does not hold on this amp** (harmless: the service reads `MS?` after each input change). `SIDVD` the same, plus 2 more `MSSTEREO` lines at +1.5 s and +1.7 s |
+| `MS7CH STEREO` | → `MS5CH STEREO` at **1.05–1.08 s** (5 runs), then the `CV` burst. No old-mode line first (rule G not seen). Kitchen plays, JBL level unchanged (user) |
+| Mode-change gap | **~0.4 s** silence each way, no click reported (user, 2 × each direction). Accepted for the Kitchen switch; the park mode (D9) keeps it off the normal start |
+| Kitchen trim | `CVSL 44` / `CVSR 44` = **-6 dB**: right (user, main at -20 dB). A `CV` set is answered with the whole `CV` burst, not one echo line |
+| Room EQ | `PSROOM EQ:OFF` in STEREO and in 5CH STEREO |
+| Per mode | STEREO: SL/SR read 0 dB (not used, rule C); 5CH STEREO: the -6 dB trim back |
+| Per input | DVD (in STEREO) → `MS7CH STEREO` → SL/SR -6 dB: levels are per mode, not per input. Phono kept 5CH STEREO. Both DVD and Phono left in 5CH STEREO |
+| Timeouts | `config/all_denon.toml`: `reply_timeout_s = 1.5` (the `SI` echo is ~1.06 s, over the 1.0 s default), `mode_timeout_s = 2.5` |
+| Other lines | `PSFRONT B` (Speaker B) before many replies; `MVMAX 98` after `MV` and `CV?` replies: not parsed, harmless |

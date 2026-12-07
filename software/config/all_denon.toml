@@ -4,6 +4,10 @@ include = "common.toml"
 
 # Main keeps common.toml's airplay_input = "dvd" (X-Fi optical, assigned to DVD at the amp).
 
+[amp.serial]
+reply_timeout_s = 1.5          # live 2026-12-07: SI… echoed after ~1.06 s (the amp switches first)
+mode_timeout_s = 2.5           # live 2026-12-07: the new MS line after 1.05–1.08 s
+
 [amp.zones.zone2]
 cap_db = -12.0                 # outdoor speakers; tuned live (was -19 for the kitchen)
 
