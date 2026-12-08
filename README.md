@@ -1,28 +1,102 @@
-# denon_hack
+# Claude and I rewired a 20 year old amp, and made the best AirPlay amp available
 
-Making an old Denon AVR-888 a great AirPlay 2 / Siri / Home Assistant system.
+> [!WARNING]
+> **This copy isn't maintained.** I'm sharing it because it's a good source of information (service manual research, serial protocol findings, wiring, and a working AirPlay stack), but it's hardcoded to my home: my amp, my speakers, my network and my server. Use it as a starting point, not a library to extend.
 
-## Current direction
+*Originally posted on [scosman.net](https://scosman.net/blog/claude_and_i_rewired_a_20_year_old_amp), Dec 6, 2026. Looking for the code? Jump to [The code](#the-code).*
 
-shairport-sync AirPlay receivers in a Proxmox container, a USB DAC, and a Python service (`software/`) that drives the Denon.
+---
 
-- **Serial driver (live since 2026-12-05):** the amp's UART at CX901, through an FTDI USB-TTL cable, with the SET_OPTION strap (R118) bridged so the 888 runs its serial port. Exact volume, power and input, and real state reads. Hardware: [`PLAN.md`](PLAN.md), evidence in [`docs/FINDINGS.md`](docs/FINDINGS.md); spec: [`software/specs/projects/serial_driver/`](software/specs/projects/serial_driver/).
-- **IR: legacy, no longer maintained** (spec: [`software/specs/projects/ir_poc/`](software/specs/projects/ir_poc/)): the first working version, through an MCE USB IR transceiver. The code is still there (`amp.driver = "ir"`), but it is not maintained or tested against the current setup (no surround mode, so no Kitchen switch); the transceiver is unplugged. Don't build on it.
-- **All speakers on the Denon (deployed 2026-12-07):** the Denon powers all three speaker pairs; the outdoor vintage amp, its smart plug and the second USB DAC are removed. The kitchen is on the surround channels (the Kitchen Speakers switch selects main's surround mode, 7CH STEREO / STEREO), the outdoor speakers on Zone 2 with their own AirPlay receiver "Outdoor Speakers" (X-Fi analog → CD) and an HA "Outdoor volume" slider; indoor audio goes optical (X-Fi → DVD). Spec: [`software/specs/projects/all_speakers_denon/`](software/specs/projects/all_speakers_denon/); default config `software/config/all_denon.toml`.
+I just had a ton of fun building a custom multi-zone, 945 W smart amp… from a 20 year old receiver in my basement that was never designed to connect to anything.
 
-## Superseded
+## Step 1: Turn my amp into the more expensive model… with a 2 mm wire
 
-- **RS-232-based validation spec**: [`software/specs/projects/validation/`](software/specs/projects/validation/) (superseded by `ir_poc`).
+I have a Denon AVR-888, a basic receiver from 2007. No serial port, no Wi-Fi, no smart controls. The same year Denon sold the AVR-2308CI, a nearly identical model that added a serial port for fancy home automation, for more money. My cheap 22 year old self went for the discount model, obviously.
 
-## Layout
+Claude dug in, and sure enough, it's on page 198 of the service manual: both models run the same CPU with the same firmware. **One resistor tells the CPU which model it is.** On the 888, that resistor turns the serial port off.
 
-| Path | What |
-| --- | --- |
-| `AGENTS.md` | For agents: boundaries, how to reach the live container, deploy, talk to the amp, test |
-| `software/` | Code + spec-driven specs (`software/specs/projects/`) |
-| `ha/` | Home Assistant automations for the stereo (the live copies are in HA): `record_player_plug.yaml` |
-| `volume_buttons/` | Physical up / down remotes: HA blueprint and how to add a remote |
-| `docs/research/` | Web research notes (IR volume, UX of the stack, prior art, dock port, buy-instead alternatives) |
-| `docs/images/` | Annotated service-manual drawings and photos |
-| `docs/reference/` | AVR-2308CI/AVR-888 service manual |
-| `PLAN.md` | RS-232 (serial) mod plan: done, cable wired permanently |
+After some high-stress soldering of a 2 mm wire across a tiny resistor, my amp thinks it's the higher end model. All of the 2308CI features are unlocked.
+
+[![The bridged R118 resistor on the real board, next to the CPU](https://scosman.net/images/rewired_amp/r118_bridge.jpg)](https://scosman.net/images/rewired_amp/r118_bridge.jpg)
+
+*I had to solder across this tiny resistor: less than 1 mm from its neighbour, and right next to the CPU.*
+
+[![Claude's map of the same spot, from the service manual](https://scosman.net/images/rewired_amp/r116_r118_strap_map.png)](https://scosman.net/images/rewired_amp/r116_r118_strap_map.png)
+
+*Claude's map of the same spot, from the service manual.*
+
+## Step 2: Add the missing data port
+
+The CPU can now talk serial, but there's still no port on the back. The 888 skips the serial chip and the DB-9 connector.
+
+I don't really want a serial port anyway. I want USB. So I had Claude trace where the 2308CI's serial port connects, back to the CPU pins. I had to help out here: my eyes are still better than Claude's, for now. It took several rounds of higher resolution scans of the board drawings, and tracing wire jumpers on the other side of the board.
+
+In the process we found an empty 10-pin JST header wired to the same CPU pins. Jackpot: an easy place to connect, no soldering to CPU pins.
+
+[![CPU pins 31 (TX, red) and 32 (RX, blue), traced through the jumpers and resistors to the empty header](https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png)](https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png)
+
+*CPU pins 31 (TX, red) and 32 (RX, blue), traced through the jumpers and resistors to the empty header.*
+
+Claude picked a parts list from Amazon: a USB cable with an FT232RL serial-to-USB chip, and a pack of JST connectors. They showed up the next day.
+
+[![The USB serial harness, spliced and wired into the amp](https://scosman.net/images/rewired_amp/wiring.jpg)](https://scosman.net/images/rewired_amp/wiring.jpg)
+
+*Wiring the harness. Yes, on the first pass I connected the USB cable's red wire (5 V) where its orange wire (TX) should go. Luckily nothing fried.*
+
+Three wires (ground, TX, RX), I turn the volume knob, and the amp starts talking.
+
+## Step 3: Build the software stack, and add more hardware
+
+Would I write 20k lines of code to make my home stereo slightly more usable? No. Will I make Claude do it? Absolutely. And with ridiculous overkill.
+
+- **AirPlay 2** via shairport-sync, through a USB DAC. When music starts, the amp turns on and switches to the right input. When I'm done, it goes to standby. I can play from Siri, my Mac or my iPhone.
+- **Real volume control.** The AirPlay volume sets the amp's own volume over serial, to the half dB. The iPhone's volume buttons control the stereo instantly.
+- **A smart plug that watches the turntable.** When the turntable powers on, a smart plug detects the power draw, then the amp turns on and switches to Phono. Turn it off and it goes back to AirPlay.
+- **Matter volume buttons** next to my favourite chairs.
+- **Coming soon:** a way to play Apple Music's lossless and hi-res audio, for better than CD quality.
+
+Claude wrote a mock amp for offline testing, and a test plan that involved me standing at the amp for 15 minutes confirming it did what the logs said. Then it deployed everything to my home server, in its own container on Proxmox.
+
+I got impatient and had Claude build a whole first version on an IR blaster while we waited for the parts. It worked, but slowly (about 1 dB per second). Serial made it instant.
+
+Voila: a 945 W, multi-room, multi-zone, hi-fi AirPlay receiver. Volume changes land in about 40 ms. I can tune and upgrade it any time. Total cost: $25.
+
+| Amp power | Volume response | Total cost |
+| :---: | :---: | :---: |
+| **945 W** | **~40 ms** | **$25** |
+
+## It's better than anything on the market
+
+My first instinct was to buy, not build. I demoed some amps. Nothing was great.
+
+Every option means getting your software from a company that isn't known for software quality, and rarely ships updates. A new Denon doesn't make Zone 2 its own AirPlay target. On a Yamaha, the iPhone volume buttons don't work in Zone 2. Three Sonos Amps would have cost over $3,000 and their software quality is slipping.
+
+I trust the open source community to keep AirPlay on Linux working much more than I trust an OTA update from Yamaha, Marantz or Denon.
+
+## I used AI, and I learned an insane amount
+
+A common refrain is that AI makes folks dumber. That may be true if you farm out all your thinking and never try anything new. But on this project I learned a ton:
+
+- Reading circuit diagrams, and tracing jumper wires on two-sided boards
+- Multimeter usage: I was an amateur before, now I'm an avid amateur
+- Reading pinout tables and diagrams
+- Serial programming: I hadn't touched it since university
+- The risks of working on mains powered hardware, and how to stay safe
+- How to solder teeny tiny things
+- Passing USB devices into Linux LXC containers
+- Some MQTT and Home Assistant lessons
+- Tuning an AV receiver's sound settings for music
+
+I simply couldn't have done this without AI, from both a time and a knowledge point of view. With AI, it was an afternoon project (once the wires showed up).
+
+**Use AI for something ridiculous. It's fun.**
+
+---
+
+## The code
+
+- **[OVERVIEW.md](OVERVIEW.md)**: the project map. Current design, what's legacy, and where everything lives.
+- **[software/README.md](software/README.md)**: the `stereo` service (Python): AirPlay receivers, the Denon serial driver, Home Assistant integration, install and bring-up.
+- **[PLAN.md](PLAN.md)** and **[docs/FINDINGS.md](docs/FINDINGS.md)**: the hardware mod (the R118 strap, the CX901 UART header, wiring) and the evidence behind it.
+- **[software/specs/](software/specs/)**: the specs, research and phase plans Claude and I worked from.
+- **[docs/reference/](docs/reference/)**: the AVR-2308CI/AVR-888 service manual and the AVR-888 owner's manual.
