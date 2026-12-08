@@ -15,11 +15,11 @@ Claude dug in, and sure enough, it's on page 198 of the service manual: both mod
 
 After some high-stress soldering of a 2 mm wire across a tiny resistor, my amp thinks it's the higher end model. All of the 2308CI features are unlocked.
 
-[![The bridged R118 resistor on the real board, next to the CPU](https://scosman.net/images/rewired_amp/r118_bridge.jpg)](https://scosman.net/images/rewired_amp/r118_bridge.jpg)
+<a href="https://scosman.net/images/rewired_amp/r118_bridge.jpg"><img src="https://scosman.net/images/rewired_amp/r118_bridge.jpg" alt="The bridged R118 resistor on the real board, next to the CPU" width="400"></a>
 
 *I had to solder across this tiny resistor: less than 1 mm from its neighbour, and right next to the CPU.*
 
-[![Claude's map of the same spot, from the service manual](https://scosman.net/images/rewired_amp/r116_r118_strap_map.png)](https://scosman.net/images/rewired_amp/r116_r118_strap_map.png)
+<a href="https://scosman.net/images/rewired_amp/r116_r118_strap_map.png"><img src="https://scosman.net/images/rewired_amp/r116_r118_strap_map.png" alt="Claude's map of the same spot, from the service manual" width="400"></a>
 
 *Claude's map of the same spot, from the service manual.*
 
@@ -31,13 +31,13 @@ I don't really want a serial port anyway. I want USB. So I had Claude trace wher
 
 In the process we found an empty 10-pin JST header wired to the same CPU pins. Jackpot: an easy place to connect, no soldering to CPU pins.
 
-[![CPU pins 31 (TX, red) and 32 (RX, blue), traced through the jumpers and resistors to the empty header](https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png)](https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png)
+<a href="https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png"><img src="https://scosman.net/images/rewired_amp/cpu_pins_31_32_trace.png" alt="CPU pins 31 (TX, red) and 32 (RX, blue), traced through the jumpers and resistors to the empty header" width="400"></a>
 
 *CPU pins 31 (TX, red) and 32 (RX, blue), traced through the jumpers and resistors to the empty header.*
 
 Claude picked a parts list from Amazon: a USB cable with an FT232RL serial-to-USB chip, and a pack of JST connectors. They showed up the next day.
 
-[![The USB serial harness, spliced and wired into the amp](https://scosman.net/images/rewired_amp/wiring.jpg)](https://scosman.net/images/rewired_amp/wiring.jpg)
+<a href="https://scosman.net/images/rewired_amp/wiring.jpg"><img src="https://scosman.net/images/rewired_amp/wiring.jpg" alt="The USB serial harness, spliced and wired into the amp" width="400"></a>
 
 *Wiring the harness. Yes, on the first pass I connected the USB cable's red wire (5 V) where its orange wire (TX) should go. Luckily nothing fried.*
 
