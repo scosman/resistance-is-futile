@@ -1,13 +1,11 @@
 # Claude and I rewired a 20 year old amp, and made the best AirPlay amp available
 
-> [!WARNING]
-> **This copy isn't maintained.** I'm sharing it because it's a good source of information (service manual research, serial protocol findings, wiring, and a working AirPlay stack), but it's hardcoded to my home: my amp, my speakers, my network and my server. Use it as a starting point, not a library to extend.
+I just had a ton of fun building a custom multi-zone, 945 W smart amp… from a 20 year old receiver in my basement that was never designed to connect to anything.
 
-*Originally posted on [scosman.net](https://scosman.net/blog/claude_and_i_rewired_a_20_year_old_amp), Dec 6, 2026. Looking for the code? Jump to [The code](#the-code).*
+> [!NOTE]
+> **This isn't maintained.** I'm sharing it because it's a good source of information, but it's hardcoded to my home: my amp, my speakers, my network and my server. Use it as a starting point, not a library to extend.
 
 ---
-
-I just had a ton of fun building a custom multi-zone, 945 W smart amp… from a 20 year old receiver in my basement that was never designed to connect to anything.
 
 ## Step 1: Turn my amp into the more expensive model… with a 2 mm wire
 
