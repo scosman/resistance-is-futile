@@ -8,12 +8,12 @@ import pytest
 from stereo.amp.driver import SafetyError
 from stereo.amp.ir_driver import initial_state, zone_caps
 from stereo.amp.model import LevelRange, ZoneId, ZoneState
-from stereo.config import load_config
+from stereo.config import validate_config
 from stereo.ir.codec import decode
 from stereo.ir.codes import ZONE2_INPUTS
 from stereo.ir.transport import IrNotConnected, IrSendUnknown
 
-from .rig import MAIN, ZONE2, Rig, believing, make_config, truth
+from .rig import MAIN, ZONE2, Rig, believing, make_config, option1_config_data, truth
 
 type MakeRig = Callable[..., Rig]
 
@@ -28,8 +28,8 @@ async def run(rig: Rig, aw: Awaitable[None]) -> None:
     await rig.clock.run(aw)
 
 
-def test_caps_and_initial_state(software_root) -> None:
-    cfg = load_config(software_root / "config" / "option1.toml").amp
+def test_caps_and_initial_state() -> None:
+    cfg = validate_config(option1_config_data(), "option1").amp
     caps = zone_caps(cfg)
     assert caps[MAIN].step == 1
     assert (caps[MAIN].floor, caps[MAIN].top, caps[MAIN].cap) == (-161, 36, -15)
@@ -44,8 +44,8 @@ def test_caps_and_initial_state(software_root) -> None:
         assert state.zones[zone] == ZoneState(None, None, caps[zone].unknown_range())
 
 
-def test_anchor_ceiling(software_root) -> None:
-    caps = zone_caps(load_config(software_root / "config" / "option1.toml").amp)[MAIN]
+def test_anchor_ceiling() -> None:
+    caps = zone_caps(validate_config(option1_config_data(), "option1").amp)[MAIN]
     assert caps.anchor_ceiling(-120) == -80  # up to -40 dB from below
     assert caps.anchor_ceiling(-30) == -30  # a drop from above
     low = dataclasses.replace(caps, cap=-90)  # a zone capped below -40 dB

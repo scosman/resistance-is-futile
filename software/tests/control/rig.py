@@ -1,9 +1,9 @@
 """Controller test rig: the whole policy stack in virtual time.
 
 Controller → ButtonAmp (AmpReconciler → IrAmpDriver → FakeIrTransport → FakeDenonAmp), plus
-the state store (real files, fake MQTT mirror) and the outdoor controller (fake plug), all on
-one FakeClock. Built on the Phase 3 amp rig, whose checks (real level inside the believed range,
-never above the cap, anchors never jump loud) run on every press.
+the state store (real files, fake MQTT mirror), all on one FakeClock. Built on the Phase 3 amp
+rig, whose checks (real level inside the believed range, never above the cap, anchors never
+jump loud) run on every press.
 """
 
 import asyncio
@@ -21,7 +21,6 @@ from stereo.control.controller import Controller, ControllerStatus
 from stereo.control.store import SavedState, StateStore
 from stereo.events import HaCommand, ReceiverEvent, ReceiverEventKind
 from stereo.ir.fake import FakeZoneState
-from stereo.outdoor import OutdoorController, PlugError
 
 
 class FakeMirror:
@@ -36,24 +35,6 @@ class FakeMirror:
     async def retained(self, timeout_s: float) -> str | None:
         self.asked.append(timeout_s)
         return self.payload
-
-
-class FakePlug:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, bool, float]] = []
-        """(entity, on, virtual time) per attempt."""
-        self.failures = 0
-        """The next this many calls raise PlugError."""
-        self.clock_now = lambda: 0.0
-
-    async def switch(self, entity_id: str, on: bool) -> None:
-        self.calls.append((entity_id, on, self.clock_now()))
-        if self.failures:
-            self.failures -= 1
-            raise PlugError("injected")
-
-    def states(self) -> list[bool]:
-        return [on for _, on, _ in self.calls]
 
 
 def saved_exact(
@@ -99,11 +80,6 @@ class ControllerRig:
         self.clock = self.amp_rig.clock
         self.mirror = mirror or FakeMirror()
         self.store = StateStore(state_dir / "state.json", self.clock, self.mirror)
-        self.plug = FakePlug()
-        self.plug.clock_now = self.clock.monotonic
-        self.outdoor = OutdoorController(
-            cfg.targets, self.plug, self.clock, standby_delay_s=cfg.schedule.standby_delay_s
-        )
         self.statuses: list[ControllerStatus] = []
         self.controller = Controller(
             cfg,
@@ -112,7 +88,6 @@ class ControllerRig:
             amp_state=self.amp.state,
             saved=saved,
             store=self.store,
-            outdoor=self.outdoor,
             on_status=self.statuses.append,
         )
         self.amp_rig.amp_listener = self.controller.on_amp_state
@@ -131,7 +106,6 @@ class ControllerRig:
         await self.amp_rig.start()
         self.tasks = [
             asyncio.create_task(self.controller.run()),
-            asyncio.create_task(self.outdoor.run()),
         ]
         await self.clock.settle()
         return self

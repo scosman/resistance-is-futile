@@ -29,7 +29,7 @@ from stereo.serial.protocol import INPUTS as SERIAL_INPUTS
 from stereo.serial.protocol import LEVEL_RANGE as SERIAL_LEVEL_RANGE
 
 SOFTWARE_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = Path("config/option1.toml")
+DEFAULT_CONFIG = Path("config/all_denon.toml")
 MAX_PRESET_DB = -20.0
 """Presets above this are never usable anchors: an anchor must never jump loud."""
 
@@ -207,7 +207,7 @@ class AmpConfig(_Model):
     zones: dict[ZoneId, ZoneConfig]
     serial: SerialConfig = SerialConfig()
     surround: SurroundConfig | None = None
-    """None: the Kitchen switch gates Zone 2 (the old wiring)."""
+    """None: the Kitchen switch has no effect (logged at startup)."""
 
     @field_validator("zones")
     @classmethod
@@ -351,11 +351,6 @@ class HaConfig(_Model):
     discovery_prefix: NonEmptyStr = "homeassistant"
 
 
-class HomebridgeConfig(_Model):
-    url: Annotated[str, Field(pattern=r"^https?://")]
-    """Homebridge UI (homebridge-config-ui-x); its REST API switches the outdoor plug."""
-
-
 class ReceiversConfig(_Model):
     binary: NonEmptyStr = "/usr/local/bin/shairport-sync"
 
@@ -364,17 +359,13 @@ class TargetConfig(_Model):
     key: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
     """Used in file names and MQTT topics."""
     name: NonEmptyStr
-    kind: Literal["denon", "outdoor"]
+    kind: Literal["denon"] = "denon"
     zones: tuple[ZoneId, ...] = ()
     zone2_offset_db: float | None = None
-    """Option 1 only: Zone 2 level = main level + offset."""
+    """Zone 2 level = main level + offset, on a target driving both zones."""
     port: Port
     device_id: Annotated[str, Field(pattern=r"^0x[0-9A-Fa-f]{12}$")]
     output: NonEmptyStr
-    plug_accessory: NonEmptyStr | None = None
-    """Homebridge `uniqueId` of the outdoor plug."""
-    volume_max_db: int | None = None
-    volume_range_db: Annotated[int, Field(gt=0)] | None = None
     address: IPv4Address | None = None
     interface: NonEmptyStr | None = None
 
@@ -383,30 +374,15 @@ class TargetConfig(_Model):
         problems: list[tuple[str, str]] = []
         if len(set(self.zones)) != len(self.zones):
             problems.append(("zones", "duplicate zones"))
-        if self.kind == "denon":
-            if not self.zones:
-                problems.append(("zones", "a denon target must drive at least one zone"))
-            for key in ("plug_accessory", "volume_max_db", "volume_range_db"):
-                if getattr(self, key) is not None:
-                    problems.append((key, "only allowed on outdoor targets"))
-            drives_both = set(self.zones) == set(ZoneId)
-            if self.zone2_offset_db is not None and not drives_both:
-                problems.append(("zone2_offset_db", "only allowed on a target driving both zones"))
-            # Not in the architecture's rule list, but implied: Zone 2 follows main by this offset
-            # and there's no sensible implicit value.
-            if drives_both and self.zone2_offset_db is None:
-                problems.append(("zone2_offset_db", "required on a target driving both zones"))
-        else:
-            if self.zones:
-                problems.append(("zones", "outdoor targets drive no amp zones"))
-            if self.zone2_offset_db is not None:
-                problems.append(("zone2_offset_db", "only allowed on a target driving both zones"))
-            for key in ("plug_accessory", "volume_max_db", "volume_range_db"):
-                if getattr(self, key) is None:
-                    problems.append((key, "required on outdoor targets"))
+        if not self.zones:
+            problems.append(("zones", "a target must drive at least one zone"))
+        drives_both = set(self.zones) == set(ZoneId)
+        if self.zone2_offset_db is not None and not drives_both:
+            problems.append(("zone2_offset_db", "only allowed on a target driving both zones"))
+        if drives_both and self.zone2_offset_db is None:
+            problems.append(("zone2_offset_db", "required on a target driving both zones"))
         if self.output == AUDIO_PATH_B_OUTPUT:
-            if self.kind != "denon":
-                problems.append(("output", f'"{AUDIO_PATH_B_OUTPUT}" is only for denon targets'))
+            pass  # the ALSA multi PCM name, allowed
         elif not _OUTPUT_PATTERN.match(self.output):
             problems.append(
                 (
@@ -427,7 +403,6 @@ class Config(_Model):
     schedule: ScheduleConfig
     network: NetworkConfig
     ha: HaConfig
-    homebridge: HomebridgeConfig
     receivers: ReceiversConfig = ReceiversConfig()
     targets: tuple[TargetConfig, ...]
 
@@ -643,7 +618,6 @@ def load_environment(env_file: Path, base: Mapping[str, str] = os.environ) -> di
 class Secrets:
     mqtt_username: str | None = None
     mqtt_password: str | None = None
-    homebridge_token: str | None = None
     esphome_noise_psk: str | None = None
 
     @classmethod
@@ -654,7 +628,6 @@ class Secrets:
         return cls(
             mqtt_username=get("MQTT_USERNAME"),
             mqtt_password=get("MQTT_PASSWORD"),
-            homebridge_token=get("HOMEBRIDGE_TOKEN"),
             esphome_noise_psk=get("ESPHOME_NOISE_PSK"),
         )
 

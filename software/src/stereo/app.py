@@ -7,9 +7,9 @@ Wiring order (each step needs the one before):
 3. The amp (`make_amp`: over IR, the transport `ir.transport` names, with the believed state
    from 2; over serial, the port `amp.serial.device` names, read at startup); its callbacks
    reach the Controller and the bridge.
-4. `OutdoorController`, then the `Controller` (status → bridge), then HA commands → Controller.
-5. `ReceiverSupervisor` (events → Controller, `default_airplay_volume` from the Controller).
-6. Amp started (`amp.start()`), then the amp, Controller, outdoor and supervisor tasks.
+4. The `Controller` (status -> bridge), then HA commands -> Controller.
+5. `ReceiverSupervisor` (events -> Controller, `default_airplay_volume` from the Controller).
+6. Amp started (`amp.start()`), then the amp, Controller and supervisor tasks.
 
 Every task runs under a watcher: a crash is logged with the task's name and traceback, and a
 task that returns while the service isn't stopping counts as a crash. Either stops the whole
@@ -33,9 +33,7 @@ from stereo.control.controller import Controller
 from stereo.control.store import StateStore
 from stereo.ha.bridge import HaBridge
 from stereo.ha.mqtt import AiomqttClient, MqttClient, MqttStateMirror
-from stereo.homebridge import HomebridgeRest
 from stereo.ir.fake import FakeDenonAmp
-from stereo.outdoor import OutdoorController, PlugSwitch
 from stereo.receivers.supervisor import ReceiverSupervisor
 from stereo.serial.amp import SerialAmp
 from stereo.serial.fake import FakeDenon, FakeLink
@@ -84,7 +82,6 @@ class App:
         dev: bool = False,
         clock: Clock | None = None,
         mqtt: MqttClient | None = None,
-        plug: PlugSwitch | None = None,
     ) -> None:
         self._cfg = cfg
         self._secrets = secrets
@@ -98,11 +95,6 @@ class App:
             password=secrets.mqtt_password,
             clock=self._clock,
         )
-        self._rest: HomebridgeRest | None = None
-        """The REST client this app made (and closes)."""
-        if plug is None:
-            plug = self._rest = HomebridgeRest(cfg.homebridge.url, secrets.homebridge_token)
-        self._plug = plug
         self._stop = asyncio.Event()
         self._stopping = False
         self.fake_amp: FakeDenonAmp | None = None
@@ -141,9 +133,6 @@ class App:
                     self.fake_amp = amp.fake_amp
                 elif isinstance(amp, SerialAmp) and isinstance(amp.link, FakeLink):
                     self.fake_serial = amp.link.model
-                outdoor = OutdoorController(
-                    cfg.targets, self._plug, clock, standby_delay_s=cfg.schedule.standby_delay_s
-                )
                 controller = Controller(
                     cfg,
                     amp,
@@ -151,7 +140,6 @@ class App:
                     amp_state=amp.state,
                     saved=saved,
                     store=store,
-                    outdoor=outdoor,
                     on_status=bridge.on_status,
                 )
                 bridge.attach(controller.post)
@@ -169,7 +157,6 @@ class App:
                 tasks += [
                     self._spawn(tg, "amp", amp.run()),
                     self._spawn(tg, "controller", controller.run()),
-                    self._spawn(tg, "outdoor", outdoor.run()),
                     self._spawn(tg, "receivers", supervisor.run()),
                 ]
                 log.info("stereo running", extra={"targets": len(cfg.targets)})
@@ -186,8 +173,6 @@ class App:
             store.flush()
             if amp is not None:
                 await amp.stop()
-            if self._rest is not None:
-                await self._rest.aclose()
         log.info("stopped")
 
     def _spawn(

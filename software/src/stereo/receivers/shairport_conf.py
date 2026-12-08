@@ -68,14 +68,7 @@ def render(
         f"airplay_device_id = {target.device_id}L;",
         f"default_airplay_volume = {default_airplay_volume(airplay_db):.2f};",
     ]
-    if target.kind == "denon":
-        general.append('ignore_volume_control = "yes";')
-    else:
-        general += [
-            'ignore_volume_control = "no";',
-            f"volume_max_db = {target.volume_max_db}.0;",
-            f"volume_range_db = {target.volume_range_db};",
-        ]
+    general.append('ignore_volume_control = "yes";')
     sections = [
         ("general", general),
         ("sessioncontrol", ["active_state_timeout = 20.0;", 'wait_for_completion = "no";']),

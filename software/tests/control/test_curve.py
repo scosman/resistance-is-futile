@@ -1,11 +1,12 @@
 import pytest
+from amp.rig import option1_config_data
 from hypothesis import given
 from hypothesis import strategies as st
 
-from stereo.config import SOFTWARE_ROOT, load_config
+from stereo.config import validate_config
 from stereo.control.curve import VolumeCurve
 
-CFG = load_config(SOFTWARE_ROOT / "config" / "option1.toml")
+CFG = validate_config(option1_config_data(), "option1")
 MAIN = VolumeCurve.for_zone(CFG.amp.zones["main"])  # -67.5 .. -7.5 dB, 0.5 dB steps
 ZONE2 = VolumeCurve.for_zone(CFG.amp.zones["zone2"])  # -70 .. -19 dB, 1 dB steps
 CURVES = [MAIN, ZONE2]

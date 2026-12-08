@@ -21,7 +21,7 @@ SHAIRPORT_VERSION = "5.6.3"
 NQPTP_VERSION = "1.2.9"
 SMI = "smi11"
 """NQPTP shared-memory interface; a mismatch makes shairport-sync exit at startup."""
-REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD", "HOMEBRIDGE_TOKEN")
+REQUIRED_ENV = ("MQTT_USERNAME", "MQTT_PASSWORD")
 SERVICE_USER = "stereo"
 """Owner of stereo.service. Container root can't open /dev/snd (its host owner is unmapped),
 so the audio check runs as this user, who is in the audio group."""
@@ -78,7 +78,6 @@ async def run_checks(
     check_ir: Check,
     lirc_health: LircHealth,
     check_mqtt: Check,
-    check_homebridge: Check,
     probe_serial: SerialProbe,
     stat_path: Stat = os.stat,
 ) -> list[CheckResult]:
@@ -106,7 +105,6 @@ async def run_checks(
             stat_path=stat_path,
         ),
         await _network("MQTT login", check_mqtt),
-        await _network("Homebridge REST", check_homebridge),
     ]
     if running:
         results += [await check_advertising(runner, cfg), await check_nqptp_order(runner)]

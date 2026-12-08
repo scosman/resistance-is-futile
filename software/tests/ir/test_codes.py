@@ -31,7 +31,7 @@ def test_spot_check_against_code_table() -> None:
 
 
 def test_config_inputs_exist() -> None:
-    # common.toml / option1.toml: main dvd or cd, Zone 2 cd, record player phono.
+    # common.toml / all_denon.toml: main dvd or cd, Zone 2 cd, record player phono.
     assert {"dvd", "cd", "phono"} <= set(MAIN_INPUTS)
     assert "cd" in ZONE2_INPUTS
 

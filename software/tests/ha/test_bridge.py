@@ -41,15 +41,13 @@ def status(
         kitchen_on=True,
         volume_pct=50.0,
         zone2_volume_pct=25.0,
-        playing={"stereo": playing, "outdoor": False},
+        playing={"stereo": playing},
     )
 
 
-@pytest.mark.parametrize("name", ["option1", "all_denon"])
-def test_discovery_golden(name: str, request: pytest.FixtureRequest) -> None:
-    cfg = request.getfixturevalue({"option1": "cfg", "all_denon": "all_denon"}[name])
-    text = json.dumps(discovery(cfg), indent=1, sort_keys=True) + "\n"
-    path = GOLDEN / f"discovery_{name}.json"
+def test_discovery_golden(all_denon: Config) -> None:
+    text = json.dumps(discovery(all_denon), indent=1, sort_keys=True) + "\n"
+    path = GOLDEN / "discovery_all_denon.json"
     if os.environ.get("UPDATE_GOLDEN"):
         path.write_text(text)
     assert text == path.read_text(), "discovery differs (UPDATE_GOLDEN=1 rewrites it)"
@@ -71,7 +69,6 @@ def test_state_payloads(cfg: Config) -> None:
         "stereo/zone2/on": "None",
         "stereo/zone2/input": "None",
         "stereo/target/stereo/playing": "ON",
-        "stereo/target/outdoor/playing": "OFF",
     }
 
 

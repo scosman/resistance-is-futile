@@ -86,6 +86,11 @@ def option1(option1_data: dict[str, Any]) -> Config:
 
 
 @pytest.fixture
+def all_denon(all_denon_data: dict[str, Any]) -> Config:
+    return validate_config(all_denon_data, "all_denon")
+
+
+@pytest.fixture
 def binary(tmp_path: Path) -> str:
     wrapper = tmp_path / "shairport-sync"
     wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
@@ -242,11 +247,11 @@ async def test_missing_binary_is_logged_and_retried(
 
 
 async def test_audio_path_b_child_gets_alsa_config(
-    option1_data: dict[str, Any], tmp_path: Path, binary: str, caplog: pytest.LogCaptureFixture
+    all_denon_data: dict[str, Any], tmp_path: Path, binary: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
-    option1_data["targets"][0]["output"] = "stereo_both"
-    cfg = validate_config(option1_data, "option1 path B")
+    all_denon_data["targets"][0]["output"] = "stereo_both"
+    cfg = validate_config(all_denon_data, "all_denon path B")
     rig = SupervisorRig(cfg, cfg.targets, tmp_path, binary)
     rig.script("stereo", "env ALSA_CONFIG_PATH\nhold\n")
     rig.script("outdoor", "env ALSA_CONFIG_PATH\nhold\n")
@@ -267,8 +272,8 @@ async def test_audio_path_b_child_gets_alsa_config(
     await rig.stop()
 
 
-async def test_two_targets_side_by_side(option1: Config, tmp_path: Path, binary: str) -> None:
-    rig = SupervisorRig(option1, option1.targets, tmp_path, binary)
+async def test_two_targets_side_by_side(all_denon: Config, tmp_path: Path, binary: str) -> None:
+    rig = SupervisorRig(all_denon, all_denon.targets, tmp_path, binary)
     rig.script("stereo", "item abeg\nhold\n")
     rig.script("outdoor", "exit 1\n---\nitem pvol -3.00,-13.00,-60.00,-10.00\nhold\n")
     rig.start()

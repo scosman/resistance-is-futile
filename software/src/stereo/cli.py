@@ -27,7 +27,6 @@ from stereo.config import (
 )
 from stereo.control.store import from_json
 from stereo.doctor import report, run_checks, run_command, unit_active
-from stereo.homebridge import HomebridgeRest
 from stereo.ir import tools
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport, HeldKeyError
 from stereo.ir.lirc import LircTransport
@@ -57,7 +56,7 @@ app.add_typer(serial_app, name="serial")
 
 ConfigOpt = Annotated[
     Path | None,
-    typer.Option("--config", help="Config file (default: STEREO_CONFIG, else option1.toml)."),
+    typer.Option("--config", help="Config file (default: STEREO_CONFIG, else all_denon.toml)."),
 ]
 DevOpt = Annotated[
     bool, typer.Option("--dev", help="Foreground: readable DEBUG logs, .state/ and .run/.")
@@ -155,7 +154,6 @@ def doctor(config: ConfigOpt = None) -> None:
             check_ir=lambda: _check_ir(cfg, secrets),
             lirc_health=lambda: _lirc_health(cfg),
             check_mqtt=lambda: _check_mqtt(cfg, secrets),
-            check_homebridge=lambda: _check_homebridge(cfg, secrets),
             probe_serial=lambda: serial_tools.probe_power(cfg.amp.serial),
         )
     )
@@ -195,14 +193,6 @@ async def _check_mqtt(cfg: Config, secrets: Secrets) -> str | None:
             return None
     except (aiomqtt.MqttError, TimeoutError) as e:
         return f"{cfg.ha.mqtt_host}:{cfg.ha.mqtt_port}: {str(e) or 'timed out'}"
-
-
-async def _check_homebridge(cfg: Config, secrets: Secrets) -> str | None:
-    rest = HomebridgeRest(cfg.homebridge.url, secrets.homebridge_token)
-    try:
-        return await rest.check([t.plug_accessory for t in cfg.targets if t.plug_accessory])
-    finally:
-        await rest.aclose()
 
 
 # --- IR tools ------------------------------------------------------------------------------

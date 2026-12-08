@@ -34,12 +34,6 @@ def test_option1_stereo_layout_a(option1_data: dict[str, Any]) -> None:
     check_golden("option1_stereo_ports.conf", text)
 
 
-def test_option1_outdoor_software_volume(option1_data: dict[str, Any]) -> None:
-    cfg = validate_config(option1_data, "option1")
-    text = render(cfg.target("outdoor"), cfg.network, RUN_DIR, -20.25)
-    check_golden("option1_outdoor_ports.conf", text)
-
-
 def test_all_denon_stereo_layout_b(all_denon_data: dict[str, Any]) -> None:
     cfg = per_zone_nics(all_denon_data)
     text = render(cfg.target("stereo"), cfg.network, RUN_DIR, None)
@@ -58,7 +52,6 @@ def test_audio_path_b(option1_data: dict[str, Any]) -> None:
     cfg = validate_config(option1_data, "option1 path B")
     target = cfg.target("stereo")
     assert shairport_conf.uses_audio_path_b(target)
-    assert not shairport_conf.uses_audio_path_b(cfg.target("outdoor"))
     assert 'output_device = "stereo_both";' in render(target, cfg.network, RUN_DIR, None)
     check_golden("asound.conf", render_asound())
 

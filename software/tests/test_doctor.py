@@ -12,7 +12,7 @@ from stereo import doctor
 from stereo.config import Config, validate_config
 from stereo.doctor import CheckResult, run_checks
 
-GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw", "HOMEBRIDGE_TOKEN": "t"}
+GOOD_ENV = {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "pw"}
 APLAY = "null\nhw:CARD=HD,DEV=0\n    X-Fi HD, analog\nhw:CARD=HD,DEV=1\nhw:CARD=OUTDOOR,DEV=0\n"
 AVAHI = (
     "+;eth0;IPv4;Stereo;_airplay._tcp;local\n"
@@ -67,7 +67,6 @@ async def checks(cfg: Config, runner: Runner, env: dict[str, str] = GOOD_ENV, **
         "check_ir": ok_check(),
         "lirc_health": no_lirc,
         "check_mqtt": ok_check(),
-        "check_homebridge": ok_check(),
         "probe_serial": no_serial,
     } | kw
     results = await run_checks(cfg, env, runner=runner, **network)
@@ -77,7 +76,7 @@ async def checks(cfg: Config, runner: Runner, env: dict[str, str] = GOOD_ENV, **
 async def test_all_good(cfg: Config) -> None:
     results = await checks(cfg, Runner())
     assert {r.status for r in results.values()} == {"ok"}, results
-    assert len(results) == 10
+    assert len(results) == 9
     lines, ok = doctor.report(list(results.values()))
     assert ok and lines[0] == "ok    .env"
 
@@ -86,8 +85,8 @@ async def test_failures_are_reported(cfg: Config) -> None:
     runner = Runner()
     runner.script["nqptp -V"] = (0, "Version: 1.2.4. Shared Memory Interface Version: smi10.\n")
     runner.script["systemctl is-active --quiet avahi-daemon"] = (3, "")
-    runner.script["aplay -L"] = (0, "null\nhw:CARD=HD,DEV=0\n")
-    runner.script["avahi-browse -rtp _airplay._tcp"] = (0, AVAHI.splitlines()[1])
+    runner.script["aplay -L"] = (0, "null\nhw:CARD=HD,DEV=1\n")
+    runner.script["avahi-browse -rtp _airplay._tcp"] = (0, AVAHI.splitlines()[2])
     runner.script["systemctl show --property=ActiveEnterTimestampMonotonic --value nqptp"] = (
         0,
         "300\n",
@@ -97,13 +96,13 @@ async def test_failures_are_reported(cfg: Config) -> None:
         cfg, runner, env={"MQTT_USERNAME": "stereo"}, check_mqtt=ok_check("refused")
     )
     detail = {name: (r.status, r.detail) for name, r in results.items()}
-    assert detail[".env"] == ("fail", "missing MQTT_PASSWORD, HOMEBRIDGE_TOKEN")
+    assert detail[".env"] == ("fail", "missing MQTT_PASSWORD")
     assert detail["shairport-sync"] == ("fail", "not installed (run install.sh)")
     assert detail["nqptp"][0] == "fail" and "needs 1.2.9, smi11" in detail["nqptp"][1]
     assert detail["services"] == ("fail", "not active: avahi-daemon")
-    assert detail["audio outputs"] == ("fail", "not found: hw:CARD=OUTDOOR,DEV=0")
+    assert detail["audio outputs"] == ("fail", "not found: hw:CARD=HD,DEV=0")
     assert detail["MQTT login"] == ("fail", "refused")
-    assert detail["AirPlay advertising"] == ("fail", "not advertised: Outdoor Speakers:7002")
+    assert detail["AirPlay advertising"] == ("fail", "not advertised: Stereo:7000")
     assert detail["NQPTP start order"][0] == "fail"
     assert detail["ESP32 (send_raw)"] == ("ok", "")
     lines, ok = doctor.report(list(results.values()))
@@ -215,7 +214,6 @@ async def serial_checks(
         check_ir=ok_check("unused"),
         lirc_health=no_lirc,
         check_mqtt=ok_check(),
-        check_homebridge=ok_check(),
         probe_serial=probe or reply(),
         stat_path=stat_path or node(),
     )
@@ -335,7 +333,6 @@ def test_audio_path_b_needs_both_x_fi_outputs(option1_data: dict[str, Any]) -> N
     assert doctor.output_devices(cfg) == [
         "hw:CARD=HD,DEV=1",
         "hw:CARD=HD,DEV=0",
-        "hw:CARD=OUTDOOR,DEV=0",
     ]
 
 

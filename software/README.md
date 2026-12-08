@@ -1,11 +1,11 @@
 # stereo
 
-The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888 and the outdoor amp, with the Denon driven over its serial port (an FTDI USB-TTL adapter on the amp's UART header; `amp.driver = "serial"`, the default, live since 2026-12-05) or over IR (an MCE USB IR transceiver on the Proxmox host; `amp.driver = "ir"`, the rollback), and the outdoor amp switched by a TP-Link smart plug in Homebridge. Specs: [`specs/projects/ir_poc/`](specs/projects/ir_poc/), [`specs/projects/serial_driver/`](specs/projects/serial_driver/), [`specs/projects/all_speakers_denon/`](specs/projects/all_speakers_denon/) (the outdoor speakers on the Denon's Zone 2, replacing the outdoor amp and plug: `config/all_denon.toml`, below).
+The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888, with the Denon driven over its serial port (an FTDI USB-TTL adapter on the amp's UART header; `amp.driver = "serial"`, the default, live since 2026-12-05) or over IR (an MCE USB IR transceiver on the Proxmox host; `amp.driver = "ir"`, the rollback). Specs: [`specs/projects/ir_poc/`](specs/projects/ir_poc/), [`specs/projects/serial_driver/`](specs/projects/serial_driver/), [`specs/projects/all_speakers_denon/`](specs/projects/all_speakers_denon/) (all speakers on the Denon: `config/all_denon.toml`, below).
 
 | Path | What |
 | --- | --- |
 | `src/stereo/` | The service and CLI (`stereo run`, `status`, `doctor`, `ir ...`, `serial ...`) |
-| `config/` | `option1.toml` (one "Stereo" target for both zones; `live.toml` includes it), `all_denon.toml` (all speakers on the Denon: "Stereo" on main, "Outdoor Speakers" on Zone 2), shared `common.toml` |
+| `config/` | `all_denon.toml` (all speakers on the Denon: "Stereo" on main, "Outdoor Speakers" on Zone 2), shared `common.toml` |
 | `.env.example` | Secrets template; `install.sh` copies it to the git-ignored `.env` |
 | `install.sh` | In-container installer (idempotent) |
 | `systemd/` | `stereo.service` and the `nqptp` drop-in, installed by `install.sh` |
@@ -23,39 +23,12 @@ The `stereo` service: AirPlay 2 receivers (shairport-sync) for the Denon AVR-888
 - Enable the MQTT integration for the Mosquitto broker app, if HA hasn't already offered it.
 - Create a local HA user `stereo`. Mosquitto accepts HA users, so its username and password are the MQTT login.
 
-### 1b. Homebridge (once, after step 3)
-
-The outdoor plug is switched through the Homebridge UI's REST API (`homebridge.url`). Its tokens last `sessionTimeout` (25 years on this Homebridge). Make one in the container, typing the Homebridge login, so the token only goes into `.env`:
-
-```sh
-cd /opt/scosman-home/stereo_v2/software
-sed -i '/^HOMEBRIDGE_TOKEN=/d' .env
-read -r -p 'Homebridge user: ' HB_U; read -r -s -p 'Homebridge password: ' HB_P; echo
-HB_U="$HB_U" HB_P="$HB_P" python3 - >> .env <<'EOF'
-import json, os, sys, urllib.request
-req = urllib.request.Request("http://192.168.1.28:8581/api/auth/login",
-    data=json.dumps({"username": os.environ["HB_U"], "password": os.environ["HB_P"]}).encode(),
-    headers={"Content-Type": "application/json"})
-r = json.load(urllib.request.urlopen(req))
-print(f"HOMEBRIDGE_TOKEN={r['access_token']}")
-print(f"ok, expires in {r['expires_in']} s", file=sys.stderr)
-EOF
-unset HB_U HB_P
-```
-
-Then find the plug's `uniqueId` for `plug_accessory` in the config (lists every accessory with an `On` switch):
-
-```sh
-set -a && . ./.env && set +a && curl -s -H "Authorization: Bearer $HOMEBRIDGE_TOKEN" http://192.168.1.28:8581/api/accessories \
-  | python3 -c 'import json,sys; [print(a["uniqueId"], a.get("serviceName")) for a in json.load(sys.stdin) if any(c.get("type") == "On" for c in a.get("serviceCharacteristics", []))]'
-```
-
 The shipped default is the serial driver (section 5). The IR steps below (the USB IR transceiver, `ir.transport = "lirc"`) are for an IR install or the rollback (`amp.driver = "ir"`).
 
 ### 2. Proxmox host
 
-- The X-Fi HD and the outdoor DAC each go on their own USB port. If a DAC doesn't show up in `cat /proc/asound/cards`, add `usbcore.autosuspend=-1` to the kernel command line (a 2017 MacBook Pro on kernel 6.17 needed it for USB devices to enumerate).
-- Check the DACs' ALSA card IDs with `cat /proc/asound/cards`. The config addresses them by ID: `CARD=HD` (X-Fi) and `CARD=OUTDOOR`. Either change `output` in the config to the real ID, or pin the ID on the host (`snd-usb-audio` `id=` option, or a udev rule).
+- The X-Fi HD goes on a USB port. If the DAC doesn't show up in `cat /proc/asound/cards`, add `usbcore.autosuspend=-1` to the kernel command line (a 2017 MacBook Pro on kernel 6.17 needed it for USB devices to enumerate).
+- Check the DAC's ALSA card ID with `cat /proc/asound/cards`. The config addresses it by ID: `CARD=HD` (X-Fi). Either change `output` in the config to the real ID, or pin the ID on the host (`snd-usb-audio` `id=` option, or a udev rule).
 - Plug the MCE USB IR transceiver (Philips OVU4003, `lsusb -d 0471:0815`) into the host. Its emitter goes into the Denon's REMOTE CONTROL IN (3.5 mm cable) or, as the fallback, an emitter LED over the front IR window.
 - Copy `proxmox/` and `irtx/deploy/` to the host, keeping their layout, and run the container script with `--lirc`. From `stereo_v2/software` on the Mac:
 
@@ -81,7 +54,7 @@ The repo is private: when `git clone` asks, give your GitHub username and a read
 
 `install.sh` builds NQPTP 1.2.9 and shairport-sync 5.6.3 from source, which takes a few minutes the first time.
 
-Then fill in `/opt/scosman-home/stereo_v2/software/.env` (MQTT login, `STEREO_CONFIG`; `HOMEBRIDGE_TOKEN` is step 1b) and:
+Then fill in `/opt/scosman-home/stereo_v2/software/.env` (MQTT login, `STEREO_CONFIG`) and:
 
 ```sh
 systemctl start stereo
@@ -149,10 +122,10 @@ The shipped default is `amp.driver = "serial"` (since 2026-12-05). To switch, se
 The Denon powers all three speaker pairs: JBLs on Front L/R (Speaker B), the kitchen on Surround L/R, the outdoor speakers on the SB terminals as Zone 2 (Amp Assign = ZONE2). Speaker A/B and Amp Assign are set once in the amp's menu. Spec: [`specs/projects/all_speakers_denon/`](specs/projects/all_speakers_denon/); live test: its [`live_runbook.md`](specs/projects/all_speakers_denon/live_runbook.md).
 
 - **Audio paths.** "Stereo" (port 7000) plays on the X-Fi **optical** out (`hw:CARD=HD,DEV=1`) to the Denon's DVD input and drives main only. "Outdoor Speakers" (port 7002) plays on the X-Fi **analog** out (`hw:CARD=HD,DEV=0`) to CD and drives Zone 2 (Zone 2 takes no digital signal). Both play at once, independently. Outdoor starts and stops Zone 2 like any target (standby after `standby_delay_s`); its AirPlay volume sets Zone 2 through the Zone 2 curve (cap -12 dB).
-- **Kitchen Speakers switch** (`[amp.surround]`): main's surround mode, `kitchen_on = "7CH STEREO"` (JBLs + kitchen; the amp runs and reports it as `5CH STEREO`) or `kitchen_off = "STEREO"` (JBLs only). Same session rules as before (AirPlay session or record player on/off turns it back on). The mode is sent only while main is on and only where the amp reports another mode; after every input change and power-on the service reads it (`MS?`), since the amp keeps one mode per input. Before main goes to standby it sets `kitchen_on` again (the park mode), so the next power-on has no mode change. A mode changed at the amp (remote) is shown in HA but not undone until the service's next edge. Without `[amp.surround]` (`option1.toml`) the switch gates Zone 2, as before.
+- **Kitchen Speakers switch** (`[amp.surround]`): main's surround mode, `kitchen_on = "7CH STEREO"` (JBLs + kitchen; the amp runs and reports it as `5CH STEREO`) or `kitchen_off = "STEREO"` (JBLs only). Same session rules as before (AirPlay session or record player on/off turns it back on). The mode is sent only while main is on and only where the amp reports another mode; after every input change and power-on the service reads it (`MS?`), since the amp keeps one mode per input. Before main goes to standby it sets `kitchen_on` again (the park mode), so the next power-on has no mode change. A mode changed at the amp (remote) is shown in HA but not undone until the service's next edge.
 - **Amp settings and Fix.** `[amp.surround.modes."<MODE>"]` holds each mode's channel levels (`levels_db`, e.g. the kitchen trim `SL = -6.0`) and Room EQ. Only **Fix** ("Fix stereo volume", main on) sends them: the other mode's first, then the desired mode's, each value only where the amp differs, ending in the desired mode (two short audio gaps when the mode has to change). Main off: skipped ("amp settings need main on").
 - **Tuning (D6).** Stop the service, play a record (Phono), and set the mode and trim by hand: `runuser -u stereo -- stereo serial send "MS7CH STEREO"`, `send "CVSL 44"` (-6 dB; `CV<ch> <50 + dB>`, a trailing `5` for a half step: `445` = -5.5), `send "CV?"`, `send "PSROOM EQ: ?"` / `send "PSROOM EQ:OFF"`. Levels are kept per mode, not per input. Put the final values into `all_denon.toml` and start the service.
-- **Home Assistant.** "Main surround mode" (`sensor.stereo_main_surround`) shows the mode the amp reports. **"Outdoor volume"** (`number.stereo_outdoor_volume`, 0–100 %) sets the Zone 2 level like "Volume" sets main's: sent at once while "Outdoor Speakers" has Zone 2, the next outdoor AirPlay volume change takes over, nothing is sent while Zone 2 is off. It exists only when Zone 2 has its own target (not with `option1.toml`). There is no outdoor switch: outdoor on/off is AirPlay.
+- **Home Assistant.** "Main surround mode" (`sensor.stereo_main_surround`) shows the mode the amp reports. **"Outdoor volume"** (`number.stereo_outdoor_volume`, 0–100 %) sets the Zone 2 level like "Volume" sets main's: sent at once while "Outdoor Speakers" has Zone 2, the next outdoor AirPlay volume change takes over, nothing is sent while Zone 2 is off. There is no outdoor switch: outdoor on/off is AirPlay.
 - **Journal.** `surround mode` (`mode`, `reason`: `switch`, `input`, `power-on`, `park`, `fix`) when a mode is sent; `amp settings` (`mode`, `sent`) per mode in Fix; `set not confirmed` / `channel level not confirmed` / `room eq not confirmed` warnings. `stereo serial query` and the `amp state read` line show main's mode (`main=on,dvd,-40.0dB,5CH STEREO`).
 
 ## Updates
@@ -174,7 +147,7 @@ To run the service with no hardware, make a git-ignored config that switches to 
 
 ```toml
 # .state/dev.toml
-include = "../config/option1.toml"
+include = "../config/all_denon.toml"
 
 [ir]
 transport = "fake"
@@ -189,7 +162,7 @@ For the serial driver, a model amp runs in-process with `device = "fake"` (it st
 
 ```toml
 # .state/dev-serial.toml
-include = "../config/option1.toml"
+include = "../config/all_denon.toml"
 
 [amp]
 driver = "serial"

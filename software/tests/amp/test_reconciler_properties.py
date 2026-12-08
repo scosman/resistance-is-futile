@@ -14,8 +14,8 @@ from stereo.ir.fake import FakeDenonAmp, FakeZoneState
 
 from .rig import MAIN, ZONE2, Rig, shipped_config_data
 
-CONFIG: Config = validate_config(shipped_config_data("option1.toml"), source="option1")
-_low_cap = shipped_config_data("option1.toml")
+CONFIG: Config = validate_config(shipped_config_data("all_denon.toml"), source="all_denon")
+_low_cap = shipped_config_data("all_denon.toml")
 _low_cap["amp"]["zones"]["zone2"]["cap_db"] = -45.0
 LOW_CAP_CONFIG: Config = validate_config(_low_cap, source="low cap")
 """Zone 2 capped below -40 dB: an anchor may then jump up to the cap at most, not to -40 dB."""

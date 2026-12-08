@@ -1,5 +1,5 @@
 """End to end: the whole service in virtual time, with the fake IR transport and amp, real
-`fake_shairport.py` children, the fake MQTT broker and the Homebridge REST API mocked."""
+`fake_shairport.py` children, and the fake MQTT broker."""
 
 import asyncio
 import contextlib
@@ -10,7 +10,6 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 from stereo.amp.button import ir_transport
@@ -21,7 +20,6 @@ from stereo.clock import FakeClock
 from stereo.config import Config, Secrets, validate_config
 from stereo.control.curve import VolumeCurve
 from stereo.ha.mqtt import OFFLINE, ONLINE, STATE_TOPIC, STATUS_TOPIC, FakeBroker, FakeMqttClient
-from stereo.homebridge import HomebridgeRest
 from stereo.ir.codes import CODES, Cmd
 from stereo.ir.fake import FakeDenonAmp, FakeIrTransport
 from stereo.ir.lirc import LircTransport
@@ -41,29 +39,20 @@ def make_config(data: dict[str, Any], tmp: Path) -> Config:
 
 
 class AppRig:
-    def __init__(self, cfg: Config, tmp: Path, broker: FakeBroker, plug: Any = None) -> None:
+    def __init__(self, cfg: Config, tmp: Path, broker: FakeBroker) -> None:
         self.cfg = cfg
         self.paths = Paths(tmp / "state", tmp / "run")
         self.paths.run_dir.mkdir(parents=True, exist_ok=True)
         self.clock = FakeClock()
         self.broker = broker
-        self.plug_calls: list[tuple[str, Any]] = []
-        self.rest = HomebridgeRest(
-            cfg.homebridge.url, "token", transport=httpx.MockTransport(self._homebridge)
-        )
         self.app = App(
             cfg,
             Secrets(),
             self.paths,
             clock=self.clock,
             mqtt=FakeMqttClient(broker),
-            plug=plug or self.rest,
         )
         self.task: asyncio.Task[Any] | None = None
-
-    def _homebridge(self, request: httpx.Request) -> httpx.Response:
-        self.plug_calls.append((request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json={})
 
     def script(self, key: str, text: str) -> None:
         (self.paths.run_dir / f"{key}.script").write_text(text)
@@ -100,7 +89,6 @@ class AppRig:
             while not self.task.done():
                 await self.clock.advance(0.1)
                 await asyncio.sleep(0.002)
-        await self.rest.aclose()
         return self.task.result()
 
 
@@ -135,7 +123,6 @@ async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: li
         "stereo",
         "item abeg\nitem pvol -15.00,0.00,0.00,0.00\nwait go_pause\nitem paus\nhold\n",
     )
-    rig.script("outdoor", "item abeg\nhold\n")
     rig.start()
 
     # Nothing saved anywhere: state unknown, the AirPlay start anchors at -40 dB and steps to
@@ -149,12 +136,6 @@ async def test_end_to_end(option1_data: dict[str, Any], tmp_path: Path, rigs: li
     await rig.until(lambda: json.loads(rig.retained("stereo/main/db") or "{}").get("db") == -37.5)
     assert rig.retained("stereo/main/on") == "ON"
     assert rig.retained("stereo/target/stereo/playing") == "ON"
-    await rig.until(lambda: rig.retained("stereo/target/outdoor/playing") == "ON")
-    await rig.until(lambda: bool(rig.plug_calls))
-    plug = cfg.target("outdoor").plug_accessory
-    assert rig.plug_calls == [
-        (f"/api/accessories/{plug}", {"characteristicType": "On", "value": True})
-    ]
     assert rig.retained("stereo/record") == "OFF"
 
     # Record Player from HA: phono on main, then back to AirPlay (still playing).
@@ -339,15 +320,9 @@ async def test_stop_mid_chunk_saves_a_range_covering_the_chunk(
     assert rig.task is not None
     async with asyncio.timeout(10):
         await rig.task
-    await rig.rest.aclose()
     lo, hi = json.loads(rig.paths.state_file.read_text())["amp"]["main"]["level"]
     assert hi - lo == cfg.ir.chunk_presses * cfg.amp.zones["main"].step
     assert lo <= rig.amp.zones[MAIN].level <= hi
-
-
-class BrokenPlug:
-    async def switch(self, entity_id: str, on: bool) -> None:
-        raise RuntimeError("a bug in the plug code")
 
 
 async def test_a_crashed_task_stops_the_service_loudly(
@@ -357,9 +332,14 @@ async def test_a_crashed_task_stops_the_service_loudly(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     cfg = make_config(option1_data, tmp_path)
-    rig = AppRig(cfg, tmp_path, FakeBroker(), plug=BrokenPlug())
+    rig = AppRig(cfg, tmp_path, FakeBroker())
     rigs.append(rig)
-    rig.script("outdoor", "item abeg\nhold\n")
+
+    # Inject a crash into the MQTT task (it starts first and is always present).
+    async def crashing_run() -> None:
+        raise RuntimeError("injected crash")
+
+    rig.app._mqtt.run = crashing_run  # type: ignore[method-assign]
     with caplog.at_level(logging.ERROR, logger="stereo"):
         rig.start(serve)
         async with asyncio.timeout(10):
@@ -368,9 +348,8 @@ async def test_a_crashed_task_stops_the_service_loudly(
                 await asyncio.sleep(0.002)
     assert rig.task is not None and rig.task.result() == 1
     crash = next(r for r in caplog.records if r.getMessage() == "task crashed, stopping")
-    assert crash.task == "outdoor"  # type: ignore[attr-defined]
+    assert crash.task == "mqtt"  # type: ignore[attr-defined]
     assert crash.exc_info is not None
-    await rig.rest.aclose()
 
 
 def test_paths() -> None:
@@ -393,4 +372,3 @@ async def test_transport_chosen_by_config(
     cfg = rig.cfg.model_copy(update={"ir": rig.cfg.ir.model_copy(update={"transport": transport})})
     make = ir_transport(cfg, None, FakeClock(), initial_state(cfg.amp))
     assert isinstance(make(lambda up: None), kind)
-    await rig.rest.aclose()

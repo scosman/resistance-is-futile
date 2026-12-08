@@ -43,10 +43,33 @@ def shipped_config_data(name: str) -> dict[str, Any]:
     return data
 
 
+def option1_config_data() -> dict[str, Any]:
+    """The both-zones-on-one-target layout (IR driver, no surround, common.toml zone defaults).
+
+    Derived from the shipped ``all_denon.toml`` with overrides that give the Option 1 target
+    layout (one "stereo" target driving both zones at an offset).  Safe to mutate.
+    """
+    data = shipped_config_data("all_denon.toml")
+    data["amp"]["driver"] = "ir"
+    del data["amp"]["surround"]
+    data["amp"].pop("serial", None)  # all_denon's serial overrides don't belong in the IR layout
+    data["amp"]["zones"]["main"]["airplay_input"] = "cd"
+    data["amp"]["zones"]["zone2"]["cap_db"] = -19.0
+    data["amp"]["zones"]["zone2"]["min_db"] = -70.0
+    data["schedule"]["standby_delay_s"] = 300
+    data["record_player"]["zones"] = ["main", "zone2"]
+    stereo = data["targets"][0]
+    stereo["zones"] = ["main", "zone2"]
+    stereo["zone2_offset_db"] = -11.5
+    stereo["output"] = "hw:CARD=HD,DEV=0"  # analog out (option1 wiring, not all_denon's optical)
+    data["targets"] = [stereo]
+    return data
+
+
 def per_zone_config_data() -> dict[str, Any]:
     """The per-zone target layout ("Stereo" -> main, "Outdoor Speakers" -> Zone 2) of the
-    shipped all_denon config, on the IR driver for the IR-based rigs, so without
-    `[amp.surround]` (the Kitchen switch gates Zone 2). Safe to mutate."""
+    shipped all_denon config, on the IR driver for the IR-based rigs, without
+    `[amp.surround]` (the Kitchen switch has no effect). Safe to mutate."""
     data = shipped_config_data("all_denon.toml")
     del data["amp"]["surround"]
     data["amp"]["driver"] = "ir"

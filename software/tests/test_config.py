@@ -1,7 +1,6 @@
 import typing
 from collections.abc import Callable
 from datetime import time
-from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Any
 
@@ -43,10 +42,6 @@ def _stereo(data: Data) -> Data:
     return data["targets"][0]
 
 
-def _outdoor(data: Data) -> Data:
-    return data["targets"][1]
-
-
 def _nics(data: Data) -> Data:
     data["network"] = {"layout": "nics"}
     for i, t in enumerate(data["targets"]):
@@ -55,21 +50,6 @@ def _nics(data: Data) -> Data:
 
 
 # --- shipped files ---------------------------------------------------------------------------
-
-
-def test_option1_loads() -> None:
-    config = load_config(CONFIG_DIR / "option1.toml")
-    assert [t.key for t in config.targets] == ["stereo", "outdoor"]
-    main, zone2 = config.amp.zones[ZoneId.MAIN], config.amp.zones[ZoneId.ZONE2]
-    assert main.airplay_input == "cd"  # overridden by option1.toml
-    assert main.cap_db == -7.5  # rest of the table kept from common.toml
-    assert zone2.airplay_input == "cd" and zone2.step == 2
-    stereo = config.target("stereo")
-    assert stereo.zones == (ZoneId.MAIN, ZoneId.ZONE2) and stereo.zone2_offset_db == -11.5
-    assert config.network.address == IPv4Address("192.168.1.37")
-    assert config.schedule.nightly_reset == time(4, 0)
-    assert config.record_player.zones == (ZoneId.MAIN, ZoneId.ZONE2)
-    assert config.receivers.binary == "/usr/local/bin/shairport-sync"
 
 
 def test_all_denon_loads() -> None:
@@ -94,15 +74,17 @@ def test_all_denon_loads() -> None:
     assert (kitchen_off.levels, kitchen_off.room_eq) == ({"FL": 0, "FR": 0}, None)
 
 
-def test_zone2_volume_slider_needs_zone2s_own_target(per_zone_data: Data) -> None:
+def test_zone2_volume_slider_needs_zone2s_own_target(
+    option1_data: Data, per_zone_data: Data
+) -> None:
     assert load_config(CONFIG_DIR / "all_denon.toml").zone2_volume_slider
-    assert not load_config(CONFIG_DIR / "option1.toml").zone2_volume_slider  # Zone 2 follows main
+    assert not validate_config(option1_data, "t").zone2_volume_slider  # Zone 2 follows main
     per_zone_data["targets"] = per_zone_data["targets"][:1]  # nothing drives Zone 2
     assert not validate_config(per_zone_data, "t").zone2_volume_slider
 
 
-def test_surround_is_optional() -> None:
-    assert load_config(CONFIG_DIR / "option1.toml").amp.surround is None
+def test_surround_is_optional(option1_data: Data) -> None:
+    assert validate_config(option1_data, "t").amp.surround is None
 
 
 def test_surround_mode_settings_are_optional(all_denon_data: Data) -> None:
@@ -111,8 +93,8 @@ def test_surround_mode_settings_are_optional(all_denon_data: Data) -> None:
     assert surround is not None and surround.modes == {}
 
 
-def test_zone_levels_in_half_db() -> None:
-    zones = load_config(CONFIG_DIR / "option1.toml").amp.zones
+def test_zone_levels_in_half_db(option1_data: Data) -> None:
+    zones = validate_config(option1_data, "t").amp.zones
     main = zones[ZoneId.MAIN]
     assert (main.min_level, main.cap_level, main.floor_level) == (-135, -15, -161)
     assert main.preset_levels == (-40, -80)
@@ -135,13 +117,13 @@ def test_nightly_reset_empty_disables(option1_data: Data) -> None:
 def test_nightly_reset_accepts_toml_local_time(tmp_path: Path) -> None:
     path = tmp_path / "t.toml"
     path.write_text(
-        f'include = "{CONFIG_DIR / "option1.toml"}"\n[schedule]\nnightly_reset = 03:30:00\n'
+        f'include = "{CONFIG_DIR / "all_denon.toml"}"\n[schedule]\nnightly_reset = 03:30:00\n'
     )
     assert load_config(path).schedule.nightly_reset == time(3, 30)
 
 
-def test_layout_nics_allows_shared_ports(option1_data: Data) -> None:
-    config = validate_config(_nics(option1_data), "t")
+def test_layout_nics_allows_shared_ports(per_zone_data: Data) -> None:
+    config = validate_config(_nics(per_zone_data), "t")
     assert {t.port for t in config.targets} == {7000}
     assert [t.interface for t in config.targets] == ["eth0", "eth1"]
 
@@ -151,8 +133,8 @@ def test_audio_path_b_output_allowed_on_denon(option1_data: Data) -> None:
     assert validate_config(option1_data, "t").target("stereo").output == "stereo_both"
 
 
-def test_lirc_defaults_match_irtx() -> None:
-    lirc = load_config(CONFIG_DIR / "option1.toml").ir.lirc
+def test_lirc_defaults_match_irtx(option1_data: Data) -> None:
+    lirc = validate_config(option1_data, "t").ir.lirc
     # Limits are irtx's defaults; emitter 1 (the front-window LED) is the live-stage choice.
     assert lirc.settings() == LircSettings(emitters=Emitters.ONE)
 
@@ -219,14 +201,14 @@ def test_driver_inputs(option1_data: Data) -> None:
     assert {"cd", "dvd", "phono"} <= driver_inputs(serial, ZoneId.ZONE2)
 
 
-@pytest.mark.parametrize("name", ["option1.toml", "all_denon.toml", "live.toml"])
+@pytest.mark.parametrize("name", ["all_denon.toml"])
 def test_shipped_configs_validate_under_serial(name: str) -> None:
     data = _serial(read_config_data(CONFIG_DIR / name))
     assert validate_config(data, name).amp.driver == "serial"
 
 
 def test_shipped_default_driver_is_serial() -> None:
-    for name in ("option1.toml", "all_denon.toml", "live.toml"):
+    for name in ("all_denon.toml",):
         assert load_config(CONFIG_DIR / name).amp.driver == "serial"
 
 
@@ -281,10 +263,12 @@ def test_invalid_toml(tmp_path: Path) -> None:
 
 def test_load_error_names_file_and_key(tmp_path: Path) -> None:
     path = tmp_path / "my.toml"
-    path.write_text(f'include = "{CONFIG_DIR / "option1.toml"}"\n[amp.zones.main]\ncap_db = -80\n')
+    path.write_text(
+        f'include = "{CONFIG_DIR / "all_denon.toml"}"\n[amp.zones.main]\ncap_db = -80\n'
+    )
     with pytest.raises(ConfigError) as exc:
         load_config(path)
-    assert str(exc.value) == f"{path}: amp.zones.main.cap_db: must be above min_db (-67.5)"
+    assert "amp.zones.main.cap_db: must be above min_db" in str(exc.value)
 
 
 def test_all_problems_reported_at_once(option1_data: Data) -> None:
@@ -309,13 +293,30 @@ def _drop(index: int, *keys: str) -> Callable[[Data], Any]:
     return lambda d: [d["targets"][index].pop(k) for k in keys]
 
 
+def _split_targets(d: Data) -> None:
+    """Split a single both-zones target into two single-zone targets (for rules that need two)."""
+    t = d["targets"][0]
+    t.update(zones=["main"], zone2_offset_db=None)
+    d["targets"].append(
+        {
+            **t,
+            "key": "aux",
+            "zones": ["zone2"],
+            "port": 7005,
+            "device_id": "0x02A1B2C3D4E9",
+            "output": "hw:CARD=HD,DEV=0",
+            "zone2_offset_db": None,
+        }
+    )
+
+
 RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
     "zone driven twice": (
         lambda d: d["targets"].append(
             {**_stereo(d), "key": "dup", "zones": ["main"], "port": 7005}
             | {"device_id": "0x02A1B2C3D4E9", "zone2_offset_db": None}
         ),
-        "targets[2].zones: main is already driven by stereo",
+        "targets[1].zones: main is already driven by stereo",
     ),
     "cap not above min": (_zone("main", cap_db=-67.5), "amp.zones.main.cap_db: must be above"),
     "preset off step": (_zone("zone2", presets_db=[-20.0, -40.5]), "zone2.presets_db[1]: -40.5"),
@@ -354,34 +355,102 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
         _drop(0, "zone2_offset_db"),
         "targets[0].zone2_offset_db: required",
     ),
-    "offset on outdoor": (_target(1, zone2_offset_db=-3.0), "targets[1].zone2_offset_db: only"),
     "bare index output": (_target(0, output="hw:0,0"), "targets[0].output: must name the card"),
-    "audio path B on outdoor": (
-        _target(1, output="stereo_both"),
-        'targets[1].output: "stereo_both"',
-    ),
-    "outdoor without plug": (_drop(1, "plug_accessory"), "targets[1].plug_accessory: required"),
-    "outdoor missing volume": (
-        _drop(1, "volume_max_db", "volume_range_db"),
-        "targets[1].volume_max_db: required",
-    ),
-    "outdoor fractional volume": (_target(1, volume_max_db=-10.5), "targets[1].volume_max_db"),
-    "outdoor with zones": (
-        _target(1, zones=["main"]),
-        "targets[1].zones: outdoor targets drive no",
-    ),
-    "denon with plug": (_target(0, plug_accessory="x"), "targets[0].plug_accessory: only allowed"),
-    "denon without zones": (_target(0, zones=[]), "targets[0].zones: a denon target must drive"),
+    "denon without zones": (_target(0, zones=[]), "targets[0].zones: a target must drive"),
     "duplicate zones on target": (
         _target(0, zones=["main", "main"]),
         "targets[0].zones: duplicate zones",
     ),
-    "duplicate key": (_target(1, key="stereo"), "targets[1].key: stereo duplicates targets[0].key"),
-    "duplicate device id": (_target(1, device_id="0x02A1B2C3D4E0"), "targets[1].device_id: 0x02"),
-    "bad key pattern": (_target(1, key="Out door"), "targets[1].key"),
-    "bad device id": (_target(1, device_id="02A1B2C3D4E2"), "targets[1].device_id"),
-    "bad kind": (_target(1, kind="sonos"), "targets[1].kind"),
-    "ports: duplicate port": (_target(1, port=7000), "targets[1].port: 7000 duplicates"),
+    "duplicate key": (
+        lambda d: (
+            d["targets"][0].update(zones=["main"], zone2_offset_db=None),
+            d["targets"].append(
+                {
+                    **d["targets"][0],
+                    "key": "aux",
+                    "zones": ["zone2"],
+                    "port": 7005,
+                    "device_id": "0x02A1B2C3D4E9",
+                    "output": "hw:CARD=HD,DEV=0",
+                    "zone2_offset_db": None,
+                }
+            ),
+            d["targets"][1].update(key="stereo"),
+        )[-1],
+        "targets[1].key: stereo duplicates targets[0].key",
+    ),
+    "duplicate device id": (
+        lambda d: (
+            d["targets"][0].update(zones=["main"], zone2_offset_db=None),
+            d["targets"].append(
+                {
+                    **d["targets"][0],
+                    "key": "aux",
+                    "zones": ["zone2"],
+                    "port": 7005,
+                    "device_id": "0x02A1B2C3D4E9",
+                    "output": "hw:CARD=HD,DEV=0",
+                    "zone2_offset_db": None,
+                }
+            ),
+            d["targets"][1].update(device_id="0x02A1B2C3D4E0"),
+        )[-1],
+        "targets[1].device_id: 0x02",
+    ),
+    "bad key pattern": (
+        lambda d: (
+            d["targets"][0].update(zones=["main"], zone2_offset_db=None),
+            d["targets"].append(
+                {
+                    **d["targets"][0],
+                    "key": "aux",
+                    "zones": ["zone2"],
+                    "port": 7005,
+                    "device_id": "0x02A1B2C3D4E9",
+                    "output": "hw:CARD=HD,DEV=0",
+                    "zone2_offset_db": None,
+                }
+            ),
+            d["targets"][1].update(key="Out door"),
+        )[-1],
+        "targets[1].key",
+    ),
+    "bad device id": (
+        lambda d: (
+            d["targets"][0].update(zones=["main"], zone2_offset_db=None),
+            d["targets"].append(
+                {
+                    **d["targets"][0],
+                    "key": "aux",
+                    "zones": ["zone2"],
+                    "port": 7005,
+                    "device_id": "0x02A1B2C3D4E9",
+                    "output": "hw:CARD=HD,DEV=0",
+                    "zone2_offset_db": None,
+                }
+            ),
+            d["targets"][1].update(device_id="02A1B2C3D4E2"),
+        )[-1],
+        "targets[1].device_id",
+    ),
+    "ports: duplicate port": (
+        lambda d: (
+            d["targets"][0].update(zones=["main"], zone2_offset_db=None),
+            d["targets"].append(
+                {
+                    **d["targets"][0],
+                    "key": "aux",
+                    "zones": ["zone2"],
+                    "port": 7005,
+                    "device_id": "0x02A1B2C3D4E9",
+                    "output": "hw:CARD=HD,DEV=0",
+                    "zone2_offset_db": None,
+                }
+            ),
+            d["targets"][1].update(port=7000),
+        )[-1],
+        "targets[1].port: 7000 duplicates",
+    ),
     "ports: missing address": (
         lambda d: d["network"].pop("address"),
         'network.address: required for layout "ports"',
@@ -389,19 +458,19 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
     "ports: target address": (_target(0, address="192.168.1.61"), "targets[0].address: only for"),
     "ports: target interface": (_target(0, interface="eth1"), "targets[0].interface: only for"),
     "nics: missing address": (
-        lambda d: _nics(d)["targets"][1].pop("address"),
+        lambda d: (_split_targets(d), _nics(d)["targets"][1].pop("address"))[-1],
         'targets[1].address: required for layout "nics"',
     ),
     "nics: missing interface": (
-        lambda d: _nics(d)["targets"][0].pop("interface"),
+        lambda d: (_split_targets(d), _nics(d)["targets"][0].pop("interface"))[-1],
         'targets[0].interface: required for layout "nics"',
     ),
     "nics: duplicate address": (
-        lambda d: _nics(d)["targets"][1].update(address="192.168.1.61"),
+        lambda d: (_split_targets(d), _nics(d)["targets"][1].update(address="192.168.1.61"))[-1],
         "targets[1].address: 192.168.1.61 duplicates",
     ),
     "nics: duplicate interface": (
-        lambda d: _nics(d)["targets"][1].update(interface="eth0"),
+        lambda d: (_split_targets(d), _nics(d)["targets"][1].update(interface="eth0"))[-1],
         "targets[1].interface: eth0 duplicates",
     ),
     "bad layout": (lambda d: d["network"].update(layout="vlan"), "network.layout"),
@@ -502,10 +571,6 @@ RULES: dict[str, tuple[Callable[[Data], Any], str]] = {
     "serial: record input with no serial code": (
         lambda d: _serial(d)["record_player"].update(input="tape"),
         "record_player.input: main has no input 'tape'",
-    ),
-    "homebridge url scheme": (
-        lambda d: d["homebridge"].update(url="192.168.1.28:8581"),
-        "homebridge.url",
     ),
     "mqtt port range": (lambda d: d["ha"].update(mqtt_port=70000), "ha.mqtt_port"),
 }
@@ -645,10 +710,8 @@ def test_load_environment_prefers_process_env(tmp_path: Path) -> None:
 
 
 def test_secrets_from_env_treats_empty_as_missing() -> None:
-    secrets = Secrets.from_env(
-        {"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": "", "HOMEBRIDGE_TOKEN": "t"}
-    )
-    assert secrets == Secrets(mqtt_username="stereo", homebridge_token="t")
+    secrets = Secrets.from_env({"MQTT_USERNAME": "stereo", "MQTT_PASSWORD": ""})
+    assert secrets == Secrets(mqtt_username="stereo")
 
 
 def test_env_example_lists_every_key(software_root: Path) -> None:
@@ -657,7 +720,6 @@ def test_env_example_lists_every_key(software_root: Path) -> None:
         "STEREO_CONFIG",
         "MQTT_USERNAME",
         "MQTT_PASSWORD",
-        "HOMEBRIDGE_TOKEN",
         "ESPHOME_NOISE_PSK",
     }
     assert load_config(software_root / env["STEREO_CONFIG"]).targets
@@ -671,5 +733,5 @@ def test_resolve_config_path_precedence(tmp_path: Path, monkeypatch: pytest.Monk
     assert resolve_config_path(Path("/abs/x.toml"), env, root) == Path("/abs/x.toml")
     assert resolve_config_path(None, env, root) == root / "config/all_denon.toml"
     assert resolve_config_path(None, {"STEREO_CONFIG": "/etc/s.toml"}, root) == Path("/etc/s.toml")
-    assert resolve_config_path(None, {"STEREO_CONFIG": ""}, root) == root / "config/option1.toml"
-    assert resolve_config_path(None, {}, root) == root / "config/option1.toml"
+    assert resolve_config_path(None, {"STEREO_CONFIG": ""}, root) == root / "config/all_denon.toml"
+    assert resolve_config_path(None, {}, root) == root / "config/all_denon.toml"

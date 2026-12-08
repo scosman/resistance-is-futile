@@ -181,7 +181,7 @@ def test_roundtrip_levels(data: st.DataObject) -> None:
     assert parse(encode_level(zone, level)) == Volume(zone, level)
 
 
-@pytest.mark.parametrize("name", ["option1.toml", "all_denon.toml", "live.toml"])
+@pytest.mark.parametrize("name", ["all_denon.toml"])
 def test_inputs_cover_config(name: str) -> None:
     cfg = load_config(SOFTWARE_ROOT / "config" / name)
     for zone, z in cfg.amp.zones.items():

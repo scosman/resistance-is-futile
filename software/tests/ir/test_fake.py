@@ -1,10 +1,11 @@
 import asyncio
 
 import pytest
+from amp.rig import option1_config_data
 
 from stereo.amp.model import ZoneId
 from stereo.clock import FakeClock
-from stereo.config import load_config
+from stereo.config import validate_config
 from stereo.ir.codec import Code, Denon15, DenonK, chunk, encode_press, press_with_gap
 from stereo.ir.codes import CODES, MAIN_INPUTS, ZONE2_INPUTS, Cmd
 from stereo.ir.fake import (
@@ -59,8 +60,8 @@ def test_defaults_follow_common_toml() -> None:
     assert set(amp.zones) == {MAIN, ZONE2}
 
 
-def test_from_amp_config(software_root) -> None:
-    amp_cfg = load_config(software_root / "config" / "option1.toml").amp
+def test_from_amp_config() -> None:
+    amp_cfg = validate_config(option1_config_data(), "option1").amp
     cfg = FakeAmpConfig.from_amp_config(amp_cfg, presets_work=False, min_press_gap_ms=250)
     assert cfg.settle_s == amp_cfg.settle_s
     assert cfg.floor_db == {MAIN: -80.5, ZONE2: -70.0}

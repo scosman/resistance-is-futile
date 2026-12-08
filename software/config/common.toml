@@ -1,4 +1,4 @@
-# Shared by option1.toml and all_denon.toml (each has `include = "common.toml"`).
+# Shared base values (included by all_denon.toml via `include = "common.toml"`).
 # Values from the bench test (stereo_v2/docs/bench_ir_presets.md); IR gap and settle are
 # refined by `stereo ir test-volume` / `stereo ir test-settle` in the live stage.
 
@@ -60,6 +60,3 @@ address = "192.168.1.37"       # container IP (layout A)
 mqtt_host = "192.168.1.31"
 mqtt_port = 1883
 discovery_prefix = "homeassistant"
-
-[homebridge]
-url = "http://192.168.1.28:8581"   # Homebridge UI; switches the outdoor plug

@@ -15,7 +15,8 @@ from stereo.control.store import from_json
 from stereo.doctor import CheckResult
 from stereo.ir.fake import FakeAmpConfig, FakeDenonAmp, FakeIrTransport
 
-OPTION1 = str(SOFTWARE_ROOT / "config" / "option1.toml")
+ALL_DENON = str(SOFTWARE_ROOT / "config" / "all_denon.toml")
+COMMON = str(SOFTWARE_ROOT / "config" / "common.toml")
 POWER_ON_PRONTO = (
     "0000 006D 0000 0020 000A 001E 000A 0046 000A 001E 000A 001E 000A 001E 000A 0046 000A "
     "001E 000A 001E 000A 001E 000A 001E 000A 0046 000A 0046 000A 0046 000A 001E 000A 001E "
@@ -50,7 +51,7 @@ def test_decode_pronto_and_file(tmp_path: Path) -> None:
 
 def test_send_with_the_fake_transport() -> None:
     result = runner.invoke(
-        cli.app, ["ir", "send", "main_on", "--transport", "fake", "--config", OPTION1]
+        cli.app, ["ir", "send", "main_on", "--transport", "fake", "--config", ALL_DENON]
     )
     assert result.exit_code == 0, result.output
     assert "fake amp main: on" in result.output
@@ -65,7 +66,7 @@ def test_send_refuses_while_the_service_runs(service: dict[str, bool]) -> None:
 
 
 def test_send_unknown_command() -> None:
-    result = runner.invoke(cli.app, ["ir", "send", "LOUDER", "--config", OPTION1])
+    result = runner.invoke(cli.app, ["ir", "send", "LOUDER", "--config", ALL_DENON])
     assert result.exit_code == 1 and "unknown command 'LOUDER'" in result.output
 
 
@@ -126,7 +127,7 @@ def test_invalid_config_exits_2(tmp_path: Path) -> None:
 
 def test_force_runs_while_the_service_runs_and_reminds_to_fix(service: dict[str, bool]) -> None:
     service["active"] = True
-    args = ["ir", "send", "MAIN_ON", "--transport", "fake", "--force", "--config", OPTION1]
+    args = ["ir", "send", "MAIN_ON", "--transport", "fake", "--force", "--config", ALL_DENON]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0, result.output
     assert 'press "Fix stereo volume"' in result.output
@@ -138,19 +139,15 @@ def test_doctor_prints_checks_and_config(monkeypatch: pytest.MonkeyPatch) -> Non
             "check_ir",
             "lirc_health",
             "check_mqtt",
-            "check_homebridge",
             "probe_serial",
         }
         return [CheckResult(".env", "ok"), CheckResult("nqptp", "fail", "not installed")]
 
     monkeypatch.setattr(cli, "run_checks", run_checks)
-    result = runner.invoke(cli.app, ["doctor", "--config", OPTION1])
+    result = runner.invoke(cli.app, ["doctor", "--config", ALL_DENON])
     assert result.exit_code == 1
     assert "ok    .env\nFAIL  nqptp: not installed\neffective config:\n" in result.output
-    assert (
-        '"plug_accessory": "091918d409a58c740e4a0658255838d327d09c4bcfa9a8590e4e73ee1994966e"'
-        in result.output
-    )
+    assert '"device_id": "0x02A1B2C3D4E0"' in result.output
     bad = runner.invoke(cli.app, ["doctor", "--config", "/nonexistent.toml"])
     assert bad.exit_code == 1 and bad.output.startswith("FAIL  config:")
 
@@ -176,7 +173,7 @@ def esphome_is_fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeDeno
 def test_real_sends_mark_the_zones_unknown(
     esphome_is_fake: FakeDenonAmp, tmp_path: Path, transport: str
 ) -> None:
-    args = ["ir", "send", "ZONE2_ON", "--transport", transport, "--config", OPTION1]
+    args = ["ir", "send", "ZONE2_ON", "--transport", transport, "--config", ALL_DENON]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0, result.output
     assert f"zone2 marked unknown in {tmp_path / 'state.json'}" in result.output
@@ -186,7 +183,7 @@ def test_real_sends_mark_the_zones_unknown(
 
 def test_nothing_sent_nothing_marked(esphome_is_fake: FakeDenonAmp, tmp_path: Path) -> None:
     args = ["ir", "test-volume", "--gap-ms", "300", "--zone", "zone2", "--transport", "esphome"]
-    result = runner.invoke(cli.app, [*args, "--config", OPTION1])
+    result = runner.invoke(cli.app, [*args, "--config", ALL_DENON])
     assert result.exit_code == 1 and "could pass the zone2 cap" in result.output
     assert "marked unknown" not in result.output
     assert not (tmp_path / "state.json").exists()
@@ -196,7 +193,7 @@ def test_lirc_without_a_device_says_why(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     config = tmp_path / "lirc.toml"
     missing = tmp_path / "lirc-mce"
-    config.write_text(f'include = "{OPTION1}"\n[ir.lirc]\ndevice = "{missing}"\n')
+    config.write_text(f'include = "{ALL_DENON}"\n[ir.lirc]\ndevice = "{missing}"\n')
     result = runner.invoke(
         cli.app, ["ir", "send", "MAIN_ON", "--transport", "lirc", "--config", str(config)]
     )
@@ -210,10 +207,10 @@ def test_lirc_without_a_device_says_why(tmp_path: Path, monkeypatch: pytest.Monk
 
 @pytest.fixture
 def serial_toml(tmp_path: Path) -> Path:
-    """Option 1 on the serial driver, with the fake amp and short timeouts."""
+    """All-Denon config on the serial driver, with the fake amp and short timeouts."""
     path = tmp_path / "serial.toml"
     path.write_text(
-        f'include = "{OPTION1}"\n[amp]\ndriver = "serial"\n'
+        f'include = "{ALL_DENON}"\n[amp]\ndriver = "serial"\n'
         '[amp.serial]\ndevice = "fake"\nreply_timeout_s = 0.05\nz2_collect_ms = 50\n'
     )
     return path
@@ -246,7 +243,7 @@ def test_serial_query_on_the_fake_in_standby(serial_toml: Path) -> None:
 
 def test_serial_device_overrides_the_config() -> None:
     """Under the IR driver too: the tools read [amp.serial] whatever amp.driver says."""
-    args = ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", OPTION1]
+    args = ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", ALL_DENON]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0, result.output
     assert "no reply within 10 ms" in result.output and "fake amp: standby" in result.output
@@ -257,7 +254,13 @@ def test_serial_guard_only_under_the_serial_driver(
 ) -> None:
     service["active"] = True
     ir_toml = tmp_path / "ir.toml"
-    ir_toml.write_text(f'include = "{OPTION1}"\n[amp]\ndriver = "ir"\n')
+    ir_toml.write_text(
+        f'include = "{COMMON}"\n[amp]\ndriver = "ir"\n'
+        "[[targets]]\n"
+        'key = "stereo"\nname = "Stereo"\nzones = ["main", "zone2"]\n'
+        "zone2_offset_db = -11.5\nport = 7000\n"
+        'device_id = "0x02A1B2C3D4E0"\noutput = "hw:CARD=HD,DEV=0"\n'
+    )
     ir = runner.invoke(
         cli.app,
         ["serial", "send", "PW?", "--wait-ms", "10", "--device", "fake", "--config", str(ir_toml)],
@@ -300,7 +303,7 @@ def test_serial_set_negative_level(serial_toml: Path) -> None:
 def test_serial_open_failure_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli.serial_tools, "OPEN_TIMEOUT_S", 0.1)
     missing = tmp_path / "denon-serial"
-    args = ["serial", "query", "--device", str(missing), "--config", OPTION1]
+    args = ["serial", "query", "--device", str(missing), "--config", ALL_DENON]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 1
     assert "error: can't open the serial port: FileNotFoundError" in result.output

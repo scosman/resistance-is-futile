@@ -6,7 +6,7 @@ import copy
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from amp.rig import shipped_config_data
+from amp.rig import option1_config_data, shipped_config_data
 
 from stereo.amp.amp import AmpCallbacks, AmpJob, JobOutcome
 from stereo.amp.model import AmpState, Level, ZoneDesired, ZoneId, ZoneState, db_to_level
@@ -20,7 +20,9 @@ LEVEL_CMDS = {MAIN: "MV", ZONE2: "Z2"}
 
 
 def serial_data(base: Mapping[str, Any] | None = None, **serial: Any) -> dict[str, Any]:
-    data = copy.deepcopy(dict(base) if base is not None else shipped_config_data("option1.toml"))
+    """When no *base* is given, uses the option1 layout (no surround, both zones on one target,
+    common.toml zone defaults).  ``surround_config()`` passes the full all_denon layout."""
+    data = copy.deepcopy(dict(base) if base is not None else option1_config_data())
     data["amp"]["driver"] = "serial"
     data["amp"]["serial"] = {"device": "fake", **serial}
     return data

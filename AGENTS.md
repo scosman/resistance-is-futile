@@ -5,7 +5,7 @@ How an agent works on this project and manages the live stereo. For what the sys
 ## Boundaries
 
 - **Container 120 only.** The live service runs in Proxmox LXC container 120 (`192.168.1.37`). Do not SSH to the Proxmox host (`cellar`) or any other machine. For a host step (`pct …`, udev, USB passthrough), give the user the exact commands and ask them to run them.
-- **Home Assistant, Homebridge, HomeKit: the user makes the changes.** You can read state that the user gives you (a Homebridge JSON Config copy, an HA diagnostics download). Compare it with the repo before you change or delete anything.
+- **Home Assistant, HomeKit: the user makes the changes.** You can read state that the user gives you (an HA diagnostics download). Compare it with the repo before you change or delete anything.
 - **Ask before you deploy or restart.** The user often listens to the stereo; a restart stops the music. "Push" does not mean "deploy".
 - **Group the hardware checks.** Some checks need a person at the amp (basement). Do those first and together. Tell the user when they can leave.
 
@@ -21,11 +21,10 @@ ssh -o BatchMode=yes root@192.168.1.37 '<command>'
 | --- | --- |
 | Repo checkout | `/opt/scosman-home` (tracks `main`; a branch only during a live test, see Branches) |
 | Service | `stereo.service`, runs as user `stereo`, `uv run --frozen --no-sync stereo run` |
-| Config | `STEREO_CONFIG` in `.env` → `config/live.toml` (includes `option1.toml`, `common.toml`) |
-| Secrets | `/opt/scosman-home/stereo_v2/software/.env`: `MQTT_USERNAME`, `MQTT_PASSWORD`, `HA_TOKEN`, `HOMEBRIDGE_TOKEN`. Do not print the values. |
+| Config | `STEREO_CONFIG` in `.env` → `config/all_denon.toml` (includes `common.toml`) |
+| Secrets | `/opt/scosman-home/stereo_v2/software/.env`: `MQTT_USERNAME`, `MQTT_PASSWORD`, `HA_TOKEN`. Do not print the values. |
 | Serial device | `/dev/stereo-serial/denon-serial` (FTDI on the amp's CX901 UART) |
 | Home Assistant / MQTT | `192.168.1.31` |
-| Homebridge UI / REST | `http://192.168.1.28:8581` (the outdoor plug) |
 
 ## Look at the live system
 

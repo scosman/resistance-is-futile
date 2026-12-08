@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from amp.rig import per_zone_config_data, shipped_config_data
+from amp.rig import option1_config_data, per_zone_config_data, shipped_config_data
 
 from stereo.config import SOFTWARE_ROOT
 
@@ -14,9 +14,13 @@ def software_root() -> Path:
 
 @pytest.fixture
 def option1_data() -> dict[str, Any]:
-    """Raw merged data of the shipped Option 1 config (test IR timing), safe to mutate. On the
-    IR driver (the shipped default is serial): the IR tests' base."""
-    return _on_ir(shipped_config_data("option1.toml"))
+    """The both-zones-on-one-target layout (test IR timing, no ``[amp.surround]``), safe to
+    mutate. On the IR driver: the IR tests' base.
+
+    Derived from the shipped ``all_denon.toml`` with overrides that give the Option 1 target
+    layout (one "stereo" target driving both zones at an offset).
+    """
+    return option1_config_data()
 
 
 @pytest.fixture
@@ -28,8 +32,3 @@ def all_denon_data() -> dict[str, Any]:
 @pytest.fixture
 def per_zone_data() -> dict[str, Any]:
     return per_zone_config_data()
-
-
-def _on_ir(data: dict[str, Any]) -> dict[str, Any]:
-    data["amp"]["driver"] = "ir"
-    return data
