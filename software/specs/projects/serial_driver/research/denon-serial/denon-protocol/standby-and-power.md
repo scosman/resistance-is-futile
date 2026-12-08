@@ -16,7 +16,7 @@ It does not say:
 
 ## 2. The CPU pin table: the UART in standby (service manual)
 
-Source: local copy `stereo_v2/docs/reference/denon_avr-2308_2308ci_888_ver-4_service_manual.pdf`, pages 58–59, "M30879FLBFP (MC: IC105) Terminal Function". The table is not visible in poppler renders (missing Japanese font) but its text layer extracts cleanly with PyMuPDF. Columns: Pin, Pin Name, Symbol, I/O, Type, Det, Op (Int.), Op (Ext.), Res, Stby, Stop, Function. The manual defines "STBY : State of port when STANDBY mode. "O/L" = Output port and "L" / "I" = Input port" and "Stop : State of port when Stop mode."
+Source: [service manual](https://www.manualslib.com/manual/947822/Denon-Avr-2308ci.html) (Ver. 4), pages 58–59, "M30879FLBFP (MC: IC105) Terminal Function". The table is not visible in poppler renders (missing Japanese font) but its text layer extracts cleanly with PyMuPDF. Columns: Pin, Pin Name, Symbol, I/O, Type, Det, Op (Int.), Op (Ext.), Res, Stby, Stop, Function. The manual defines "STBY : State of port when STANDBY mode. "O/L" = Output port and "L" / "I" = Input port" and "Stop : State of port when Stop mode."
 
 Rows extracted (verbatim cells):
 

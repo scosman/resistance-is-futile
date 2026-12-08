@@ -79,4 +79,4 @@ A working serial link is useless if the software side doesn't come together, so 
 | Jumpers | JV20/JV21 carry the serial lines toward CX901 | p.93 |
 | Protocol | Denon AVR control protocol v5.4.0 (AVR-888), 9600 8N1, CR-terminated | [ManualOwl](https://www.manualowl.com/m/Denon/AVR-888/Manual/170519?page=1) |
 
-Manual: [docs/reference/](docs/reference/) (Denon AVR-2308CI/AVR-888/AVR-2308/AVC-2308 service manual, Ver. 4). Page numbers above are the manual's printed page numbers. Annotated drawings: [docs/images/](docs/images/).
+Manual: [Denon AVR-2308CI/AVR-888/AVR-2308/AVC-2308 service manual](https://www.manualslib.com/manual/947822/Denon-Avr-2308ci.html) (we used Ver. 4). Page numbers above are the manual's printed page numbers. Annotated drawings: [docs/images/](docs/images/).

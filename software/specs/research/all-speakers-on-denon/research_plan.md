@@ -8,7 +8,7 @@ Find out if the Denon AVR-888 (7 x 100 W amp channels) can power all three speak
 
 The system today (see `stereo_v2/README.md`, `stereo_v2/software/README.md`, `stereo_v2/software/BACKLOG.md`, `stereo_v2/software/config/*.toml`):
 
-- Amp: Denon AVR-888 (same platform as the AVR-2308CI; service manual at `stereo_v2/docs/reference/`). The service controls it over its serial port (Denon RS-232 protocol). Earlier research on the protocol: `stereo_v2/software/specs/projects/serial_driver/research/denon-serial/`.
+- Amp: Denon AVR-888 (same platform as the AVR-2308CI; [service manual](https://www.manualslib.com/manual/947822/Denon-Avr-2308ci.html)). The service controls it over its serial port (Denon RS-232 protocol). Earlier research on the protocol: `stereo_v2/software/specs/projects/serial_driver/research/denon-serial/`.
 - JBLs: main zone, front L/R, on the **Speaker B** terminals (user statement).
 - Kitchen speakers: on Zone 2 today. A "Kitchen Speakers" switch (HA / HomeKit) turns Zone 2 on/off in each AirPlay or record-player session; Zone 2 follows main at a fixed offset (`zone2_offset_db`).
 - Outdoor speakers: a separate vintage amp on a smart plug, with a planned second USB DAC and its own shairport-sync receiver. This is pending.

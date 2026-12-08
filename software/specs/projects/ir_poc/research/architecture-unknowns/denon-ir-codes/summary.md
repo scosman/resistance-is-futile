@@ -136,4 +136,4 @@ The master and Zone 2 volume presets (12-131/133/134, 12-135/136/137) are docume
 - [palfrader LIRC config (2012)](https://www.palfrader.org/blog/posts/2012/2012-09-29-fun-and-profit-with-lirc/lircd.conf): independent measured timings.
 - [AVR-888 manual](https://assets.denon.com/documentmaster/us/avr-888-om-e_004.pdf) and [AVR-2308CI manual](https://assets.denon.com/documentmaster/us/avr-2308ci-om-e_109.pdf): Power On Level, Volume Limit, Quick Select, Remote ID, Zone 2 limits.
 - [AVR-2308CI serial protocol v5.4.0](https://assets.denon.com/documentmaster/us/avr-2308ciserialprotocol_ver540.pdf): 0.5 dB master steps vs 2-digit Zone 2 levels, Quick Select, wait 4 s after power-on.
-- Local `stereo_v2/docs/reference/denon_avr-2308_2308ci_888_ver-4_service_manual.pdf`: remote parts list (RC-1080 for the 888, RC-1084, RC-1081) and the IR sensor part GP1UM271XK.
+- [Service manual](https://www.manualslib.com/manual/947822/Denon-Avr-2308ci.html) (Ver. 4): remote parts list (RC-1080 for the 888, RC-1084, RC-1081) and the IR sensor part GP1UM271XK.

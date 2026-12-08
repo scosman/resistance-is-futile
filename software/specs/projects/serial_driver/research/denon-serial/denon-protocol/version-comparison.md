@@ -37,6 +37,6 @@ What this means for the 888 driver:
 
 ## The family the 888 belongs to
 
-- The service manual covers "AVR-2308CI / AVR-888 / AVR-2308 / AVC-2308" (models JP, E3, E2, EK, E2A, E1C, EUT) in one book (local `docs/reference/…ver-4_service_manual.pdf`, and [eserviceinfo preview of Ver. 3](https://www.eserviceinfo.com/preview_html.php?fileid=231254&previewid=201492)).
+- The service manual covers "AVR-2308CI / AVR-888 / AVR-2308 / AVC-2308" (models JP, E3, E2, EK, E2A, E1C, EUT) in one book ([manualslib](https://www.manualslib.com/manual/947822/Denon-Avr-2308ci.html), and [eserviceinfo preview of Ver. 3](https://www.eserviceinfo.com/preview_html.php?fileid=231254&previewid=201492)).
 - Crestron's driver "Denon AVR-2308CI+2808CI+3808CI+4308CI+5805CI+888+988 v1.0" claims the 888 and 988 among its supported models ([Crestron help PDF](https://applicationmarket.crestron.com/content/Help/Denon/denon_avr-xx08_help.pdf)). That is a claim of compatibility, not evidence that anyone tested an 888 (which has no port).
 - Field reports for the **AVR-2308** (non-CI, European) running the same protocol over RS-232 with the Home Assistant library: power, volume, input and mute all work ([home-assistant/core#172692](https://github.com/home-assistant/core/issues/172692)).
