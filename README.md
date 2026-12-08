@@ -97,4 +97,3 @@ I simply couldn't have done this without AI, from both a time and a knowledge po
 - **[software/README.md](software/README.md)**: the `stereo` service (Python): AirPlay receivers, the Denon serial driver, Home Assistant integration, install and bring-up.
 - **[PLAN.md](PLAN.md)** and **[docs/FINDINGS.md](docs/FINDINGS.md)**: the hardware mod (the R118 strap, the CX901 UART header, wiring) and the evidence behind it.
 - **[software/specs/](software/specs/)**: the specs, research and phase plans Claude and I worked from.
-- **[docs/reference/](docs/reference/)**: the AVR-2308CI/AVR-888 service manual and the AVR-888 owner's manual.

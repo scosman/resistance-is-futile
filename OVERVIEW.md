@@ -24,6 +24,4 @@ shairport-sync AirPlay receivers in a Proxmox container, a USB DAC, and a Python
 | `ha/` | Home Assistant automations for the stereo (the live copies are in HA): `record_player_plug.yaml` |
 | `volume_buttons/` | Physical up / down remotes: HA blueprint and how to add a remote |
 | `docs/research/` | Web research notes (IR volume, UX of the stack, prior art, dock port, buy-instead alternatives) |
-| `docs/images/` | Annotated service-manual drawings and photos |
-| `docs/reference/` | AVR-2308CI/AVR-888 service manual, AVR-888 owner's manual |
-| `PLAN.md` | RS-232 (serial) mod plan: done, cable wired permanently |
+| `docs/images/` | Annotated service-manual drawings and photos || `PLAN.md` | RS-232 (serial) mod plan: done, cable wired permanently |
